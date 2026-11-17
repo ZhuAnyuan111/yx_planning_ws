@@ -168,6 +168,93 @@ TEST_F(FeasibilityTest, ReachablePoint_TypicalUnload) {
   }
 }
 
+// ==================== P0: 姿态角扫描 + 关节角二级回退 ====================
+// 判别点经离线扫描标定（见提交说明）：
+//   (-11.0, -2.0, -1.0)：单姿态角 -60 失败(cosine out of range)，扫描中 -45 命中。
+//   (-11.0, -4.5, -1.0)：所有姿态角[-45,-60,-75,-90]均失败，仅关节角 30 兜底命中。
+
+namespace {
+/// 基础可行性参数（关闭包络粗筛，纯 IK 判定）
+FeasibilityParams MakeFeasParams() {
+  FeasibilityParams p;
+  p.enable_envelope_prefilter = false;
+  p.bucket_attitude_deg = -60.0;
+  p.bucket_attitude_sweep_deg.clear();
+  p.enable_joint_angle_fallback = false;
+  return p;
+}
+}  // namespace
+
+// 向后兼容：sweep 为空 + 回退关闭时，行为等价单姿态角（诊断字段默认值）
+TEST_F(FeasibilityTest, BackwardCompatible_SweepEmptyNoFallback) {
+  FeasibilityParams p = MakeFeasParams();  // sweep 空, fallback 关
+  Point3 pt{-11.0, -2.0, -1.0};            // 已知单 -60 失败的点
+  auto r = CheckReachable(pt, p, *solver_);
+  EXPECT_FALSE(r.reachable);
+  EXPECT_FALSE(r.used_joint_angle_fallback);
+  EXPECT_NE(r.reason.find("IK failed"), std::string::npos);
+}
+
+// 姿态角扫描：单 -60 失败的点，扫描序列中 -45 救回（不经关节角回退）
+TEST_F(FeasibilityTest, AttitudeSweep_RescuesPointFailingSingle) {
+  FeasibilityParams p = MakeFeasParams();
+  p.bucket_attitude_sweep_deg = {-45.0, -60.0, -75.0, -90.0};
+  p.enable_joint_angle_fallback = false;  // 关闭回退，隔离扫描贡献
+  Point3 pt{-11.0, -2.0, -1.0};
+  auto r = CheckReachable(pt, p, *solver_);
+  EXPECT_TRUE(r.reachable);
+  EXPECT_FALSE(r.used_joint_angle_fallback);
+  EXPECT_DOUBLE_EQ(r.solved_attitude_deg, -45.0);  // 命中扫描首个可行姿态
+  EXPECT_EQ(r.reason, "reachable");
+}
+
+// 关节角二级回退：所有姿态角失败的点，固定关节角 30 兜底救回
+TEST_F(FeasibilityTest, JointAngleFallback_RescuesWhenAllAttitudesFail) {
+  Point3 pt{-11.0, -4.5, -1.0};
+
+  // 先确认：仅扫描（回退关）仍不可达
+  FeasibilityParams sweep_only = MakeFeasParams();
+  sweep_only.bucket_attitude_sweep_deg = {-45.0, -60.0, -75.0, -90.0};
+  sweep_only.enable_joint_angle_fallback = false;
+  auto r0 = CheckReachable(pt, sweep_only, *solver_);
+  EXPECT_FALSE(r0.reachable);
+
+  // 再确认：开启关节角回退后可达，且标记为回退命中
+  FeasibilityParams p = sweep_only;
+  p.enable_joint_angle_fallback = true;
+  p.fallback_bucket_angle_deg = 30.0;
+  auto r = CheckReachable(pt, p, *solver_);
+  EXPECT_TRUE(r.reachable);
+  EXPECT_TRUE(r.used_joint_angle_fallback);
+  EXPECT_DOUBLE_EQ(r.solved_attitude_deg, 30.0);
+  EXPECT_EQ(r.reason, "reachable");
+  // 回退解的铲斗关节角应等于兜底值 30°
+  EXPECT_NEAR(Rad2Deg(r.unload_joint.bucket), 30.0, 1e-6);
+}
+
+// 回退开关：关闭时保持不可达，开启时可达（同一点对照）
+TEST_F(FeasibilityTest, FallbackToggle_ChangesReachability) {
+  Point3 pt{-11.0, -4.5, -1.0};
+  FeasibilityParams off = MakeFeasParams();
+  off.bucket_attitude_sweep_deg = {-45.0, -60.0, -75.0, -90.0};
+  off.enable_joint_angle_fallback = false;
+  FeasibilityParams on = off;
+  on.enable_joint_angle_fallback = true;
+  EXPECT_FALSE(CheckReachable(pt, off, *solver_).reachable);
+  EXPECT_TRUE(CheckReachable(pt, on, *solver_).reachable);
+}
+
+// 单值回退兼容：sweep 为空但开启关节角回退，仍可兜底救回
+TEST_F(FeasibilityTest, FallbackWorksWithoutSweep) {
+  FeasibilityParams p = MakeFeasParams();  // sweep 空
+  p.enable_joint_angle_fallback = true;
+  p.fallback_bucket_angle_deg = 30.0;
+  Point3 pt{-11.0, -4.5, -1.0};
+  auto r = CheckReachable(pt, p, *solver_);
+  EXPECT_TRUE(r.reachable);
+  EXPECT_TRUE(r.used_joint_angle_fallback);
+}
+
 // ==================== ComputeMiddleUpXY ====================
 
 class EntryPointTest : public ::testing::Test {

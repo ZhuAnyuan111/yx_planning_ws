@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <string>
+#include <vector>
 
 #include "dump_trajectory_planner/angle_utils.h"
 #include "dump_trajectory_planner/cubic_hermite_interpolator.h"
@@ -80,6 +82,16 @@ void DumpTrajectoryNode::LoadParams() {
       pnh_.param("feasibility/dump_height_max", 5.5);
   feasibility_params_.bucket_attitude_deg =
       pnh_.param("feasibility/bucket_attitude_deg", -90.0);
+  // ---- P0: 姿态角扫描序列（依次尝试，取首个可行解；留空则仅用上面单值）----
+  std::vector<double> att_sweep;
+  if (pnh_.getParam("feasibility/bucket_attitude_sweep_deg", att_sweep)) {
+    feasibility_params_.bucket_attitude_sweep_deg = att_sweep;
+  }
+  // ---- P0: 关节角二级回退（姿态角全部失败后用固定铲斗关节角兜底）----
+  feasibility_params_.enable_joint_angle_fallback =
+      pnh_.param("feasibility/enable_joint_angle_fallback", true);
+  feasibility_params_.fallback_bucket_angle_deg =
+      pnh_.param("feasibility/fallback_bucket_angle_deg", 30.0);
 
   // ---- 航路点生成参数 ----
   // 注：铲斗姿态角目标（waypoint_params_.bucket_attitude_target_deg）不再单独读取，
@@ -218,6 +230,9 @@ void DumpTrajectoryNode::SetupTopics() {
   sub_truck_pose_far_ = nh_.subscribe(
       "/truck_center_unloadpoint_2", 1,
       &DumpTrajectoryNode::TruckPoseFarCallback, this);
+  sub_truck_rtk_ = nh_.subscribe(
+      "/truck_center_point", 1,
+      &DumpTrajectoryNode::TruckRtkHeadingCallback, this);
   sub_bucket_number_ = nh_.subscribe(
       "/Sys_SUn_BucketNumber", 1,
       &DumpTrajectoryNode::BucketNumberCallback, this);
@@ -247,7 +262,8 @@ void DumpTrajectoryNode::TruckPoseCallback(
   truck_pose_.center_x = msg->x;
   truck_pose_.center_y = msg->y;
   truck_pose_.center_z = msg->z;      // RTK 高度，用于计算卡车框高度
-  truck_pose_.rtk_heading_deg = msg->w;  // RTK 方位角 α（回退航向源）
+  // 注意：RTK 航向角 α 不再取自本话题的 w（实测 w 常为 1、非航向角），
+  // 改由专用话题 /truck_center_point 的 w 提供（见 TruckRtkHeadingCallback）。
   truck_pose_valid_ = true;
 
   // 卸载点取卡车中心 x/y，z 直接用 RTK 高度（卸载点高度 = truck_center_unloadpoint.z）
@@ -290,24 +306,53 @@ void DumpTrajectoryNode::TruckPoseFarCallback(
   }
 }
 
+void DumpTrajectoryNode::TruckRtkHeadingCallback(
+    const geometry_msgs::Quaternion::ConstPtr& msg) {
+  // /truck_center_point：四元数，w = 卡车 RTK 航向角 α (deg)
+  truck_pose_.rtk_heading_deg = msg->w;
+  rtk_heading_valid_ = true;
+  if (truck_pose_valid_) RecomputeTruckYaw();
+}
+
 /// 重算卡车航向：优先「近点→远点」连线方向，远点无效/两点重合时回退 RTK α。
-/// 近点与远点均为 base/下车体系坐标，atan2(Δy,Δx) 直接给出 base 系航向，
-/// 与 forward=(cosβ,sinβ) 约定一致（forward 由 near 指向 far）。
+/// 具体数学下沉到工具层 ComputeTruckHeadingBetaDeg（纯 C++、可离线单测）。
 void DumpTrajectoryNode::RecomputeTruckYaw() {
-  double beta_deg;
-  const double dx = unload_point_far_.x - truck_pose_.center_x;
-  const double dy = unload_point_far_.y - truck_pose_.center_y;
-  if (unload_far_valid_ && std::hypot(dx, dy) > 1e-6) {
-    beta_deg = Rad2Deg(std::atan2(dy, dx));
-    truck_yaw_from_line_ = true;
-  } else {
-    // 回退：RTK 方位角 α → β = (180 − α)
-    beta_deg = 180.0 - truck_pose_.rtk_heading_deg;
-    truck_yaw_from_line_ = false;
-  }
-  beta_deg = std::fmod(beta_deg, 360.0);
-  if (beta_deg < 0.0) beta_deg += 360.0;
+  bool from_line = false;
+  const double beta_deg = ComputeTruckHeadingBetaDeg(
+      truck_pose_.center_x, truck_pose_.center_y,
+      unload_point_far_.x, unload_point_far_.y,
+      unload_far_valid_, truck_pose_.rtk_heading_deg, &from_line);
+  truck_yaw_from_line_ = from_line;
   truck_pose_.yaw_rad = Deg2Rad(beta_deg);
+
+  // 对比打印：RTK 航向角换算 β 与 近→远连线 β，便于人工核对两种算法一致性
+  auto norm360 = [](double d) {
+    d = std::fmod(d, 360.0);
+    if (d < 0.0) d += 360.0;
+    return d;
+  };
+  const double beta_rtk = norm360(180.0 - truck_pose_.rtk_heading_deg);
+  double beta_line = -1.0;
+  bool line_ok = false;
+  if (unload_far_valid_) {
+    const double dx = unload_point_far_.x - truck_pose_.center_x;
+    const double dy = unload_point_far_.y - truck_pose_.center_y;
+    if (std::abs(dx) > 1e-6 || std::abs(dy) > 1e-6) {
+      beta_line = norm360(Rad2Deg(std::atan2(dy, dx)));
+      line_ok = true;
+    }
+  }
+  double diff = -1.0;
+  if (line_ok && rtk_heading_valid_) {
+    diff = std::fabs(beta_rtk - beta_line);
+    if (diff > 180.0) diff = 360.0 - diff;
+  }
+  ROS_INFO_THROTTLE(2.0,
+      "[dump_traj][heading对比] RTK β=%.1f°(α=%.1f valid=%d) | 连线 β=%.1f°(ok=%d) "
+      "| 差=%.1f° | 采用 β=%.1f°(%s)",
+      beta_rtk, truck_pose_.rtk_heading_deg, static_cast<int>(rtk_heading_valid_),
+      line_ok ? beta_line : -1.0, static_cast<int>(line_ok),
+      diff >= 0.0 ? diff : -1.0, beta_deg, from_line ? "连线" : "RTK");
 }
 
 void DumpTrajectoryNode::BucketNumberCallback(
@@ -546,9 +591,12 @@ bool DumpTrajectoryNode::PlanWaypoints() {
     reporter_.ReportPulse(false, false);  // error_code=1 卡车位置无法卸载
     return false;
   }
-  ROS_INFO("[dump_traj] unload point (%.2f, %.2f, %.2f) reachable, "
+  ROS_INFO("[dump_traj] unload point (%.2f, %.2f, %.2f) reachable [%s], "
            "unload_joint(deg) swing=%.2f boom=%.2f arm=%.2f bkt=%.2f",
            unload_point_.x, unload_point_.y, unload_point_.z,
+           fr.used_joint_angle_fallback
+               ? "joint-angle fallback"
+               : ("attitude=" + std::to_string(fr.solved_attitude_deg) + "deg").c_str(),
            Rad2Deg(fr.unload_joint.swing), Rad2Deg(fr.unload_joint.boom),
            Rad2Deg(fr.unload_joint.arm), Rad2Deg(fr.unload_joint.bucket));
 

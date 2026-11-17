@@ -28,7 +28,12 @@ feasibility:
   reach_max: 12.0                   # 水平半径最大值 (m)
   dump_height_min: -2.0              # 卸载点最低高度 (m)
   dump_height_max: 5.5              # 卸载点最高高度 (m)
-  bucket_attitude_deg: -60.0        # 卸载姿态角 (deg，齿尖朝下)
+  bucket_attitude_deg: -60.0        # 卸载姿态角 (deg，齿尖朝下)；sweep 为空时的单值
+  # ---- P0: 姿态角扫描（依次尝试取首个可行解；留空则仅用上面单值）----
+  bucket_attitude_sweep_deg: [-45.0, -60.0, -75.0, -90.0]
+  # ---- P0: 姿态角全部失败后，固定铲斗关节角兜底（对齐 MATLAB UP.m jointbucket）----
+  enable_joint_angle_fallback: true
+  fallback_bucket_angle_deg: 30.0   # 兜底固定铲斗关节角 (deg)
 
 # ---- 关键航路点生成（简化 4 航路点：WP1, WP4, WP5, WP6）----
 waypoint:
