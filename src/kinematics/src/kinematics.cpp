@@ -120,37 +120,58 @@ IkResult KinematicsSolver::swing_center_inverse_by_bucket_angle(
   const double x_local = plane_distance - geometry_.boom_pivot_x;
   const double z_local = target.z - geometry_.boom_pivot_z;
 
-  const double tip_rad = deg_to_rad(bucket_angle_deg);
-  const double x3 = x_local - bucket_len * std::cos(tip_rad);
-  const double z3 = z_local - bucket_len * std::sin(tip_rad);
-  const double l5 = std::sqrt(x_local * x_local + z_local * z_local);
-  const double l6 = std::sqrt(x3 * x3 + z3 * z3);
-  if (l5 < 1e-9 || l6 < 1e-9) {
+  // ---- 铲斗【关节角】模式：FV 归约（照 MATLAB Inverse_kinematics_solution_jointbucket）----
+  // 关键：齿尖绝对倾角 = 姿态角 = boom+arm+bucket，求解前未知，不能像姿态角模式那样
+  // 直接沿“关节角方向”反推铰接点（那样只有 bucket_len=0 才碰巧正确，齿尖目标会偏数米）。
+  // 正确做法：给定铲斗关节角后，arm+bucket 子链的端点距离 FV（大臂铰点 F → 齿尖 V）
+  // 由余弦定理固定，于是退化为 boom + 虚拟杆 FV 够到 V 的两连杆问题，再还原 arm 朝向。
+  const double bucket_rad = deg_to_rad(bucket_angle_deg);
+  // θ_FQV：arm 杆与 bucket 杆在铰点 Q 的内夹角（关节角正负决定补角方向）
+  const double theta_FQV =
+      (bucket_rad <= 0.0) ? (kPi + bucket_rad) : (kPi - bucket_rad);
+  const double FV = std::sqrt(
+      geometry_.arm_length * geometry_.arm_length + bucket_len * bucket_len -
+      2.0 * std::cos(theta_FQV) * geometry_.arm_length * bucket_len);
+
+  // CV：boom 销轴 C → 齿尖 V 的距离；r：其方向角
+  const double CV = std::sqrt(x_local * x_local + z_local * z_local);
+  if (CV < 1e-9 || FV < 1e-9) {
     result.message = "degenerate geometry";
     return result;
   }
+  const double r = std::atan2(z_local, x_local);
 
-  const double cos_beta = (l5 * l5 + l6 * l6 - bucket_len * bucket_len) /
-      (2.0 * l5 * l6);
-  const double cos_alpha = (geometry_.boom_length * geometry_.boom_length +
-      l6 * l6 - geometry_.arm_length * geometry_.arm_length) /
-      (2.0 * geometry_.boom_length * l6);
-  if (cos_beta < -1.0 || cos_beta > 1.0 ||
-      cos_alpha < -1.0 || cos_alpha > 1.0) {
+  // 三角形 C-F-V（CF=boom_length, FV, CV）：求 C 处角 ∠FCV 与 F 处角 ∠CFV
+  const double cos_FCV = (geometry_.boom_length * geometry_.boom_length +
+      CV * CV - FV * FV) / (2.0 * geometry_.boom_length * CV);
+  const double cos_CFV = (geometry_.boom_length * geometry_.boom_length +
+      FV * FV - CV * CV) / (2.0 * geometry_.boom_length * FV);
+  if (cos_FCV < -1.0 || cos_FCV > 1.0 || cos_CFV < -1.0 || cos_CFV > 1.0) {
     result.message = "triangle cosine out of range";
     return result;
   }
+  const double theta_FCV = std::acos(clamp_unit(cos_FCV));
+  const double theta_CFV = std::acos(clamp_unit(cos_CFV));
 
-  const double r = rad_to_deg(std::atan2(z_local, x_local));
-  const double b = rad_to_deg(std::acos(clamp_unit(cos_beta)));
-  const double a = rad_to_deg(std::acos(clamp_unit(cos_alpha)));
+  // boom = ∠FCV + r（boom 相对 CV 方向抬高 ∠FCV）
+  const double boom_deg = rad_to_deg(theta_FCV + r);
 
-  const double boom_deg = r + b + a;
-  const double arm_deg = rad_to_deg(std::acos(clamp_unit(
-      (geometry_.boom_length * geometry_.boom_length +
-       geometry_.arm_length * geometry_.arm_length - l6 * l6) /
-      (2.0 * geometry_.boom_length * geometry_.arm_length)))) - 180.0;
-  // bucket_angle 模式：直接使用输入的铲斗关节角（非姿态角）
+  // θ_VFQ：三角形 F-V-Q（FV, arm_length, bucket_len）在 F 处的角，用于还原 arm
+  const double cos_VFQ = (FV * FV +
+      geometry_.arm_length * geometry_.arm_length - bucket_len * bucket_len) /
+      (2.0 * FV * geometry_.arm_length);
+  if (cos_VFQ < -1.0 || cos_VFQ > 1.0) {
+    result.message = "triangle cosine out of range";
+    return result;
+  }
+  const double theta_VFQ = std::acos(clamp_unit(cos_VFQ));
+
+  // arm = ∠CFV ± θ_VFQ − π（关节角正负决定 ±，与 MATLAB 分支一致）
+  const double arm_rad = (bucket_rad <= 0.0)
+                             ? (theta_CFV + theta_VFQ - kPi)
+                             : (theta_CFV - theta_VFQ - kPi);
+  const double arm_deg = rad_to_deg(arm_rad);
+  // bucket_angle 模式：bucket 关节角直接取输入值（非姿态角反推）
   const double bucket_deg = bucket_angle_deg;
 
   if (!(boom_deg >= limits_.boom_lower && boom_deg <= limits_.boom_upper &&
