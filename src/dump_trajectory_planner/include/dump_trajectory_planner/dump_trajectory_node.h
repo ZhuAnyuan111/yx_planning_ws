@@ -353,11 +353,15 @@ class DumpTrajectoryNode {
   bool truck_yaw_from_line_ = false;       // 航向来源标记：true=近点→远点连线，false=RTK α 回退
   int bucket_number_ = 0;                  // 当前装载斗数（/Sys_SUn_BucketNumber）
   bool bucket_number_valid_ = false;
-  bool unload_selector_enable_ = true;     // 是否启用动态选取（false 或未收到远点时回退单点）
-  int unload_candidates_count_ = 21;       // 候选点数量（近点到远点线性插值）
+  bool unload_selector_enable_ = true;     // 是否启用动态选取（false 时回退单点；单点模式亦可生成候选）
+  int unload_candidates_count_ = 21;       // 候选点数量（中心沿航向外伸展开，由远及近）
   int unload_bucket_far_count_ = 3;        // 前 N 斗选最远可达点
   int unload_bucket_mid_count_ = 3;        // 接下来 N 斗选中间可达点
   int unload_bucket_near_count_ = 2;       // 最后 N 斗选最近可达点，超出默认选中间
+  // 候选生成：方向解耦（近/远点只算航向）+ 外伸距离参数化
+  double unload_extension_m_ = 2.2;        // 中心沿航向外伸距离 (m)，自动 clamp 到 L/2-inset
+  double unload_extension_inset_m_ = 0.3;  // 纵向内缩裕量 (m)，防候选出框
+  double candidate_far_dense_exp_ = 2.5;   // 远端密集指数（1=线性等间距）
 
   // 候选点可视化缓存（SelectUnloadPoint 填充，PlanWaypoints 发布到 dump_viz/candidates）
   UnloadCandidateViz unload_cand_viz_;

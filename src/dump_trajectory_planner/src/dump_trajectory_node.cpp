@@ -216,6 +216,13 @@ void DumpTrajectoryNode::LoadParams() {
       pnh_.param("online_plan/unload_bucket_mid_count", 3);
   unload_bucket_near_count_ =
       pnh_.param("online_plan/unload_bucket_near_count", 2);
+  // 候选生成：方向解耦 + 外伸距离参数化（近/远点只用于算航向）
+  unload_extension_m_ =
+      pnh_.param("online_plan/unload_extension_m", 2.2);
+  unload_extension_inset_m_ =
+      pnh_.param("online_plan/unload_extension_inset_m", 0.3);
+  candidate_far_dense_exp_ =
+      pnh_.param("online_plan/candidate_far_dense_exp", 2.5);
 }
 
 void DumpTrajectoryNode::SetupTopics() {
@@ -409,18 +416,33 @@ void DumpTrajectoryNode::UpdateBucketPos() {
 // ==================== 动态卸载点选取 ====================
 
 bool DumpTrajectoryNode::SelectUnloadPoint(FeasibilityResult& fr) {
-  // 前置条件：近点与远点均有效，且两点距离足够（避免退化）
-  if (!unload_valid_ || !unload_far_valid_) return false;
-  const double dist = std::hypot(unload_point_far_.x - unload_point_.x,
-                                 unload_point_far_.y - unload_point_.y);
-  if (dist < 0.5) {
-    ROS_INFO("[dump_traj] near-far distance %.2fm too small, skip selection",
-             dist);
+  // 前置条件：近点（卡车中心）有效即可。远点只用于算航向（连线优先），
+  // 无远点时航向回退 RTK（见 RecomputeTruckYaw），单点模式同样生成候选。
+  if (!unload_valid_) return false;
+
+  // 外伸距离 clamp 到车厢框内：extension ≤ L/2 − inset（候选沿纵轴、横向在中心线）
+  const double half_len = 0.5 * waypoint_params_.truck_box_length;
+  const double ext_max = std::max(0.0, half_len - unload_extension_inset_m_);
+  const double extension = std::min(std::max(0.0, unload_extension_m_), ext_max);
+
+  // 生成候选点：中心 + 航向 × 外伸距离，index 0 = 远端，index count-1 = 中心（由远及近）
+  const std::vector<Point3> cand_pts = GenerateUnloadCandidates(
+      truck_pose_.center_x, truck_pose_.center_y, truck_pose_.center_z,
+      truck_pose_.yaw_rad, extension, unload_candidates_count_,
+      candidate_far_dense_exp_);
+  const int n = static_cast<int>(cand_pts.size());
+  if (n == 0) {
+    ROS_WARN("[dump_traj] no candidate generated (count=%d)",
+             unload_candidates_count_);
     return false;
   }
+  ROS_INFO("[dump_traj] candidate generation: center=(%.2f,%.2f) yaw=%.2f deg (%s) "
+           "extension=%.2fm (clamp<=%.2f) count=%d exp=%.2f",
+           truck_pose_.center_x, truck_pose_.center_y,
+           Rad2Deg(truck_pose_.yaw_rad),
+           truck_yaw_from_line_ ? "near->far line" : "RTK alpha fallback",
+           extension, ext_max, n, candidate_far_dense_exp_);
 
-  // 生成候选点：index 0 = 远点，index count-1 = 近点（由远及近）
-  const int n = unload_candidates_count_;
   struct Candidate {
     Point3 point;
     FeasibilityResult result;
@@ -430,12 +452,7 @@ bool DumpTrajectoryNode::SelectUnloadPoint(FeasibilityResult& fr) {
   unload_cand_viz_.points.reserve(n);
   unload_cand_viz_.reachable.reserve(n);
   for (int i = 0; i < n; ++i) {
-    const double t = static_cast<double>(i) / (n - 1);  // 0=远, 1=近
-    candidates[i].point.x =
-        unload_point_far_.x + t * (unload_point_.x - unload_point_far_.x);
-    candidates[i].point.y =
-        unload_point_far_.y + t * (unload_point_.y - unload_point_far_.y);
-    candidates[i].point.z = unload_point_.z;  // 候选点高度 = 近点 RTK 高度
+    candidates[i].point = cand_pts[i];  // z 已 = 中心 RTK 高度
     unload_cand_viz_.points.push_back(candidates[i].point);
   }
 
@@ -568,11 +585,12 @@ void DumpTrajectoryNode::ActivateCallback(
 bool DumpTrajectoryNode::PlanWaypoints() {
   if (!CheckInputsValid()) return false;
 
-  // 动态卸载点选取：启用且远点有效时，在近点与远点之间按斗数选取
+  // 动态卸载点选取：启用即生成候选（中心+航向+外伸距离）按斗数选取；
+  // 远点只用于算航向，无远点时回退 RTK 航向，单点模式同样可选取。
   FeasibilityResult fr;
   bool use_dynamic = false;
-  unload_cand_viz_ = UnloadCandidateViz{};  // 每次规划从干净状态开始（单点模式清空图层）
-  if (unload_selector_enable_ && unload_far_valid_) {
+  unload_cand_viz_ = UnloadCandidateViz{};  // 每次规划从干净状态开始
+  if (unload_selector_enable_) {
     use_dynamic = SelectUnloadPoint(fr);
     if (!use_dynamic) {
       ROS_INFO("[dump_traj] dynamic selection unavailable, "

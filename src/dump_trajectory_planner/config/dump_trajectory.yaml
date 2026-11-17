@@ -225,11 +225,18 @@ online_plan:
   bucket_open_dps: 25.0
 
   # ---- 动态卸载点选取 ----
-  # 是否启用动态卸载点选取：true 且收到远点（/truck_center_unloadpoint_2）时，
-  # 在近点与远点之间生成候选点，按斗数选取；否则回退单点模式（近点即卸载点）
+  # 是否启用动态卸载点选取：true 时由「卡车中心 + 航向 + 外伸距离」生成候选点按斗数选取；
+  # 近/远点只用于算航向（连线优先），无远点时回退 RTK 航向，单点模式同样生成候选。
+  # false 时回退单点模式（近点即卸载点）
   unload_selector_enable: true
-  # 候选点数量：近点到远点之间线性插值，由远及近排列
+  # 候选点数量：中心沿航向外伸展开，由远及近排列
   unload_candidates_count: 21
+  # 中心沿航向外伸距离 (m)：候选跨度，自动 clamp 到 truck_box_length/2 - inset
+  unload_extension_m: 2.2
+  # 纵向内缩裕量 (m)：防候选出框（extension ≤ L/2 - inset）
+  unload_extension_inset_m: 0.3
+  # 远端密集指数：s_i = extension·(1-(i/(n-1))^exp)；1=线性等间距，>1 远端密集
+  candidate_far_dense_exp: 2.5
   # 前 N 斗选最远可达点
   unload_bucket_far_count: 3
   # 接下来 N 斗选中间可达点

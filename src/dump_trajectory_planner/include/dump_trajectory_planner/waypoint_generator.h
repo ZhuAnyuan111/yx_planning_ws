@@ -151,4 +151,21 @@ void ComputeMiddleUpXY(const Point3& unload_point,
                        double& out_y,
                        EntryPointDebug* dbg = nullptr);
 
+/// 由卡车中心 + 航向 + 外伸距离生成候选卸载点（纯几何，无 ROS/IK 依赖，可离线单测）。
+///
+/// 方向解耦：接收到的近/远点只用于计算航向 yaw_rad（连线优先 + RTK 回退，
+/// 见 ComputeTruckHeadingBetaDeg），候选跨度改由 extension_m 参数控制，不再依赖
+/// 远点实际距离。候选沿航向 dir=(cos yaw, sin yaw) 从中心向外展开：
+///   s_i = extension_m · (1 − (i/(count−1))^far_dense_exp)
+/// index 0 = 远端 (s=extension_m)，index count−1 = 中心 (s=0)，即「由远及近」。
+/// far_dense_exp=1 为线性等间距；>1 远端密集（远端先触可达域边界，加密提高判定精度）。
+/// 所有候选 z = center_z（近点 RTK 高度）。
+///
+/// @param extension_m  外伸距离 (m)，调用方应已 clamp 到车厢框内 (≤ L/2 − inset)
+/// @param count        候选数量；<1 返回空，=1 退化为中心点
+/// @param far_dense_exp 远端密集指数；≤0 退化为 1（线性）
+std::vector<Point3> GenerateUnloadCandidates(
+    double center_x, double center_y, double center_z,
+    double yaw_rad, double extension_m, int count, double far_dense_exp);
+
 }  // namespace dump_trajectory_planner

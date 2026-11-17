@@ -472,4 +472,31 @@ DumpWaypointResult GenerateDumpWaypoints(
   return result;
 }
 
+// ==================== 候选卸载点生成（方向解耦 + 外伸参数化）====================
+
+std::vector<Point3> GenerateUnloadCandidates(
+    double center_x, double center_y, double center_z,
+    double yaw_rad, double extension_m, int count, double far_dense_exp) {
+  std::vector<Point3> pts;
+  if (count < 1) return pts;
+
+  const double ext = std::max(0.0, extension_m);          // 外伸距离非负保护
+  const double exp = (far_dense_exp > 0.0) ? far_dense_exp : 1.0;  // 非法指数退化线性
+  const double dx = std::cos(yaw_rad);
+  const double dy = std::sin(yaw_rad);
+  pts.reserve(count);
+
+  if (count == 1) {  // 退化：仅中心点（避免除零）
+    pts.push_back(Point3{center_x, center_y, center_z});
+    return pts;
+  }
+
+  for (int i = 0; i < count; ++i) {
+    const double u = static_cast<double>(i) / (count - 1);  // 0=远端, 1=中心
+    const double s = ext * (1.0 - std::pow(u, exp));         // 远端密集分布
+    pts.push_back(Point3{center_x + s * dx, center_y + s * dy, center_z});
+  }
+  return pts;
+}
+
 }  // namespace dump_trajectory_planner
