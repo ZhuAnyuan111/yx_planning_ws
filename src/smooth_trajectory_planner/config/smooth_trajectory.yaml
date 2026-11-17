@@ -40,6 +40,8 @@ smooth:
   shrink_step_m: 0.1
   # 最小有效抹平跨度 (m)：降级后区间跨度低于此值视为无意义，继续降级
   min_smooth_span_m: 0.5
+  # 卡车航向来源: line_first(默认,近/远点连线优先+RTK回退) / line_only(仅连线) / rtk_only(仅RTK)
+  heading_source: line_first
 
 # ---- 逐帧发布频率 (Hz) ----
 publish_rate: 10.0

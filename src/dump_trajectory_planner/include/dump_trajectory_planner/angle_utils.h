@@ -38,4 +38,25 @@ void UnwrapSwingSequence(std::vector<kinematics::JointState>& waypoints);
 double MaxJointErrorDeg(const kinematics::JointState& a,
                         const kinematics::JointState& b);
 
+/// 计算卡车 base 系航向 β (deg，归一到 [0,360)）。
+///
+/// 优先用「近点→远点」连线方向：β = atan2(far.y−near.y, far.x−near.x)，
+/// 与 forward=(cosβ,sinβ) 约定一致（forward 由 near 指向 far）。
+/// 近点与远点坐标必须均为挖机下车体（base）系。
+/// 远点无效（far_valid=false）或两点几乎重合（连线长 ≤ min_line_len）时，
+/// 回退 RTK 方位角换算 β = (180 − α) mod 360。
+///
+/// @param near_x,near_y  近点 base 系坐标 (m)
+/// @param far_x,far_y    远点 base 系坐标 (m)
+/// @param far_valid      远点是否已收到
+/// @param rtk_alpha_deg  RTK 方位角 α (deg，北0顺时针)
+/// @param from_line      [out, 可空] 航向来源：true=连线，false=RTK 回退
+/// @param min_line_len   连线最小有效长度 (m)，低于此值视为重合
+/// @return 卡车航向 β (deg, [0,360))
+double ComputeTruckHeadingBetaDeg(double near_x, double near_y,
+                                  double far_x, double far_y,
+                                  bool far_valid, double rtk_alpha_deg,
+                                  bool* from_line = nullptr,
+                                  double min_line_len = 1e-6);
+
 }  // namespace dump_trajectory_planner

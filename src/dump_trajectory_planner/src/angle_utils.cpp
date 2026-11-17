@@ -48,4 +48,24 @@ double MaxJointErrorDeg(const kinematics::JointState& a,
   return err;
 }
 
+double ComputeTruckHeadingBetaDeg(double near_x, double near_y,
+                                  double far_x, double far_y,
+                                  bool far_valid, double rtk_alpha_deg,
+                                  bool* from_line, double min_line_len) {
+  double beta_deg;
+  bool used_line = false;
+  const double dx = far_x - near_x;
+  const double dy = far_y - near_y;
+  if (far_valid && std::hypot(dx, dy) > min_line_len) {
+    // 近点→远点连线方向（两点均为 base 系，atan2 直接给出 base 系航向）
+    beta_deg = Rad2Deg(std::atan2(dy, dx));
+    used_line = true;
+  } else {
+    // 回退：RTK 方位角 α → β = (180 − α)
+    beta_deg = 180.0 - rtk_alpha_deg;
+  }
+  if (from_line != nullptr) *from_line = used_line;
+  return WrapTo360Deg(beta_deg);
+}
+
 }  // namespace dump_trajectory_planner

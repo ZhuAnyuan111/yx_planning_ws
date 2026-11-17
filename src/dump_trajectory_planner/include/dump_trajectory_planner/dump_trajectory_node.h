@@ -81,6 +81,8 @@ class DumpTrajectoryNode {
   void PlanUnloadPointCallback(const std_msgs::Float64::ConstPtr& msg);
   void TruckPoseCallback(const geometry_msgs::Quaternion::ConstPtr& msg);
   void TruckPoseFarCallback(const geometry_msgs::Quaternion::ConstPtr& msg);
+  // 卡车 RTK 航向角专用话题 /truck_center_point（四元数，w=RTK 航向角 α）
+  void TruckRtkHeadingCallback(const geometry_msgs::Quaternion::ConstPtr& msg);
   void BucketNumberCallback(const std_msgs::Float64::ConstPtr& msg);
   void JointsAngleCallback(const geometry_msgs::Quaternion::ConstPtr& msg);
   void SwingCallback(const std_msgs::Float32::ConstPtr& msg);
@@ -206,6 +208,7 @@ class DumpTrajectoryNode {
   ros::Subscriber sub_plan_unload_point_;  // /Sys_SUn_FlagUnloadPlan（预校验）
   ros::Subscriber sub_truck_pose_;
   ros::Subscriber sub_truck_pose_far_;   // /truck_center_unloadpoint_2（卡车远点）
+  ros::Subscriber sub_truck_rtk_;        // /truck_center_point（卡车 RTK 航向角 α）
   ros::Subscriber sub_bucket_number_;    // /Sys_SUn_BucketNumber（装载斗数）
   ros::Subscriber sub_joints_angle_;
   ros::Subscriber sub_swing_;
@@ -346,6 +349,7 @@ class DumpTrajectoryNode {
   // ---- 动态卸载点选取 ----
   Point3 unload_point_far_;                // 卡车远点（/truck_center_unloadpoint_2）
   bool unload_far_valid_ = false;
+  bool rtk_heading_valid_ = false;       // 已从 /truck_center_point 收到 RTK 航向角 α
   bool truck_yaw_from_line_ = false;       // 航向来源标记：true=近点→远点连线，false=RTK α 回退
   int bucket_number_ = 0;                  // 当前装载斗数（/Sys_SUn_BucketNumber）
   bool bucket_number_valid_ = false;
