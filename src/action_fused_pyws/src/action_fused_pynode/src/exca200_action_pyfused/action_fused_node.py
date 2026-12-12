@@ -1284,38 +1284,15 @@ class ActionFusedNode:
         if self.calculate_swing_speed_fast_slow_ < 2:
             self.record_current_angle_swing_ = self.amendment_current_angle_swing
 
+        # [清理] 快/慢选择降嵌套: if/else 改条件表达式 (语义不变)
         if self.dif_swing_angleadd < 0:  # [缺陷A修复] 方向=sign(最短路径差)
-        # if self.swing_clockwise_switch == True:
             self.High_Slow_Switch_Values = self.record_current_angle_swing_ - (self.record_current_angle_swing_ - self.ref_swing_angle) * 0.65
-
-            if self.amendment_current_angle_swing > self.High_Slow_Switch_Values:
-                self.swing_pilot_fused_data_temp = swing_pilot_fused_data_temp_high  # 用快
-                self.swing_pilot_fused_data_temp2 = 0 - self.swing_pilot_fused_data_temp
-                # print(f"fast---------swing_pilot_fused_data_temp2:{self.swing_pilot_fused_data_temp2}")
-                # if self.swing_pilot_fused_data_temp2>0:
-                #     self.swing_pilot_fused_data_temp2=0
-                # else:
-                #     self.swing_pilot_fused_data_temp2 =  0 - self.swing_pilot_fused_data_temp  # 用快
-
-
-            else:
-                self.swing_pilot_fused_data_temp = swing_pilot_fused_data_temp_slow  # 慢
-                self.swing_pilot_fused_data_temp2 =  0 - self.swing_pilot_fused_data_temp
-                # print(f"slow---------swing_pilot_fused_data_temp2:{self.swing_pilot_fused_data_temp2}")
+            self.swing_pilot_fused_data_temp = swing_pilot_fused_data_temp_high if self.amendment_current_angle_swing > self.High_Slow_Switch_Values else swing_pilot_fused_data_temp_slow
+            self.swing_pilot_fused_data_temp2 = 0 - self.swing_pilot_fused_data_temp
         else:
             self.High_Slow_Switch_Values = self.record_current_angle_swing_ + (self.ref_swing_angle - self.record_current_angle_swing_) * 0.65
-            if self.amendment_current_angle_swing< self.High_Slow_Switch_Values:
-                self.swing_pilot_fused_data_temp = swing_pilot_fused_data_temp_high  # 用快
-                self.swing_pilot_fused_data_temp2 = self.swing_pilot_fused_data_temp
-                # print(f"fast---------swing_pilot_fused_data_temp2:{self.swing_pilot_fused_data_temp2}")
-                # if self.swing_pilot_fused_data_temp2<0:
-                #     self.swing_pilot_fused_data_temp2=0
-                # else:
-                #     self.swing_pilot_fused_data_temp2 = self.swing_pilot_fused_data_temp  # 用快
-            else:
-                self.swing_pilot_fused_data_temp = swing_pilot_fused_data_temp_slow  # 慢
-                self.swing_pilot_fused_data_temp2 = self.swing_pilot_fused_data_temp
-                # print(f"slow---------swing_pilot_fused_data_temp2:{self.swing_pilot_fused_data_temp2}")
+            self.swing_pilot_fused_data_temp = swing_pilot_fused_data_temp_high if self.amendment_current_angle_swing < self.High_Slow_Switch_Values else swing_pilot_fused_data_temp_slow
+            self.swing_pilot_fused_data_temp2 = self.swing_pilot_fused_data_temp
 
         # [震荡修复-组1 O1] 近目标(|e|<10°)幅值×0.5: 压单步冲量治到位超调 (离线扫参定, 待实机复核)
         if self.dif_swing_angle < 10.0:
@@ -1996,14 +1973,9 @@ class ActionFusedNode:
         #         self.record_2_current_angle_swing_end=self.record_3_current_angle_swing_end
 
                 # record_2_wxref_swing_angle_end=0
-        if self.record_2_wxref_swing_angle > 360:
-            self.record_2_wxref_swing_angle_end= self.record_2_wxref_swing_angle-360
-        
-        else:
-            if self.record_2_wxref_swing_angle <0:
-                self.record_2_wxref_swing_angle_end= self.record_2_wxref_swing_angle+360
-            else:
-                self.record_2_wxref_swing_angle_end= self.record_2_wxref_swing_angle
+        # [清理A1] 归一化三层嵌套降为条件表达式链 (语义不变: 仍单步±360, 不修C缺口)
+        _r2 = self.record_2_wxref_swing_angle
+        self.record_2_wxref_swing_angle_end = _r2 - 360 if _r2 > 360 else (_r2 + 360 if _r2 < 0 else _r2)
         print(f"4阶段++++++++++record_2_wxref_swing_angle_end:%:{self.record_2_wxref_swing_angle_end}")
         print(f"4阶段++++++++++record_2_wxref_swing_angle:%:{self.record_2_wxref_swing_angle}")
        
@@ -2160,65 +2132,25 @@ class ActionFusedNode:
         # print(f"swing_angle_percent:{swing_angle_percent}")
         if self.seqactionmode == 5:
             self.calculate_swing_speed_fast_slow_4 =0
-            if self.current_angle_boom_<12:
-                swing_pilot_fused_data_temp_4 = 0
-                print(f"5阶段 swing_pilot_fused_data_temp_4:{swing_pilot_fused_data_temp_4}")
-            else:
-                swing_pilot_fused_data_temp_4 = swing_pilot_fused_data_temp_slow
-                print(f"5阶段 swing_pilot_fused_data_temp_4:{swing_pilot_fused_data_temp_4}")
-
-
+            # [清理] phase5门控降嵌套: if/else 改条件表达式 (语义不变)
+            swing_pilot_fused_data_temp_4 = 0 if self.current_angle_boom_ < 12 else swing_pilot_fused_data_temp_slow
+            print(f"5阶段 swing_pilot_fused_data_temp_4:{swing_pilot_fused_data_temp_4}")
         else:
-            
-            if dif_swing_angleadd_4 < 0:  # [缺陷A修复] 方向=sign(最短路径差)
-                # 取小  self.truck_swive_data_angle  self.wxref_swing_angle
-                truck_swive_data_angle_comp=min(self.wxref_swing_angle,self.truck_swive_data_angle)
-                swing_angle_err=abs(self.record_current_angle_swing_4 - truck_swive_data_angle_comp)
-                swing_angle_percent = interpolate(swing_angle_err, gentle_swing_angle_input, gentle_swing_angle_output)
-                # print(f"min -truck_swive_data_angle_min:{truck_swive_data_angle_min}")
-
-                self.High_Slow_Switch_Values_4 = self.record_current_angle_swing_4- (self.record_current_angle_swing_4 - truck_swive_data_angle_comp) * swing_angle_percent
-                
-                
-                if self.amendment_current_angle_swing > self.High_Slow_Switch_Values_4:
-                # if self.record_current_angle_swing_4 > self.truck_swive_data_angle*0.7:
-
-                    swing_pilot_fused_data_temp_4 = swing_pilot_fused_data_temp_high  # 用快
-                
-                else:
-                    swing_pilot_fused_data_temp_4 = swing_pilot_fused_data_temp_slow  # 慢
-                
-            else:
-
-                truck_swive_data_angle_comp=max(self.wxref_swing_angle,self.truck_swive_data_angle)
-                swing_angle_err=abs(self.record_current_angle_swing_4 - truck_swive_data_angle_comp)
-                swing_angle_percent = interpolate(swing_angle_err, gentle_swing_angle_input, gentle_swing_angle_output)
-                # print(f"max -truck_swive_data_angle_max:{truck_swive_data_angle_max}")
-
-                # self.High_Slow_Switch_Values_4 = self.record_current_angle_swing_4 + (self.wxref_swing_angle - self.record_current_angle_swing_4) * swing_angle_percent
-                # self.High_Slow_Switch_Values_4 = self.record_current_angle_swing_4 + (self.truck_swive_data_angle - self.record_current_angle_swing_4) * swing_angle_percent
-                self.High_Slow_Switch_Values_4_5 = self.record_current_angle_swing_4 + (truck_swive_data_angle_comp - self.record_current_angle_swing_4) * swing_angle_percent
-                
-                if self.amendment_current_angle_swing < self.High_Slow_Switch_Values_4_5:
-                    swing_pilot_fused_data_temp_4 = swing_pilot_fused_data_temp_high  # 用快
-                else:
-                    swing_pilot_fused_data_temp_4 = swing_pilot_fused_data_temp_slow  # 慢
+            # [清理A2] 方向if/else省去: 两方向切换点公式代数恒等(record-(record-comp)*p == record+(comp-record)*p, 浮点逐位同);
+            # 仅 comp 取 min/max 与快判据方向随 sign(e) 变; _4_5 无其他读者, 统一写 _4
+            truck_swive_data_angle_comp = min(self.wxref_swing_angle, self.truck_swive_data_angle) if dif_swing_angleadd_4 < 0 else max(self.wxref_swing_angle, self.truck_swive_data_angle)
+            swing_angle_err = abs(self.record_current_angle_swing_4 - truck_swive_data_angle_comp)
+            swing_angle_percent = interpolate(swing_angle_err, gentle_swing_angle_input, gentle_swing_angle_output)
+            self.High_Slow_Switch_Values_4 = self.record_current_angle_swing_4 + (truck_swive_data_angle_comp - self.record_current_angle_swing_4) * swing_angle_percent
+            use_fast_4 = (self.amendment_current_angle_swing > self.High_Slow_Switch_Values_4) if dif_swing_angleadd_4 < 0 else (self.amendment_current_angle_swing < self.High_Slow_Switch_Values_4)
+            swing_pilot_fused_data_temp_4 = swing_pilot_fused_data_temp_high if use_fast_4 else swing_pilot_fused_data_temp_slow
 
             # [震荡修复-组1 O1] 近目标(|e|<10°)幅值×0.5: 压单步冲量治到位超调 (离线扫参定, 待实机复核)
             if dif_swing_angle_4 < 10.0:
                 swing_pilot_fused_data_temp_4 = swing_pilot_fused_data_temp_4 * 0.5
 
-        if dif_swing_angleadd_4 < 0:  # [缺陷A修复] 方向=sign(最短路径差)
-            swing_pilot_fused_data_temp2_4 = 0 - swing_pilot_fused_data_temp_4-armdiff_swing_pilot_fused_data_temp-100.0
-            # print(f"------斗杆增加-----armdiff_swing_pilot_fused_data_temp:{armdiff_swing_pilot_fused_data_temp}") 
-            # print(f"+++++++积分self.swing_integral_control_4 :{self.swing_integral_control_4 }")
-            # print(f"+++++++++++++++swing_pilot_fused_data_temp2_4:{swing_pilot_fused_data_temp2_4}") 
-
-        else:
-            swing_pilot_fused_data_temp2_4 = swing_pilot_fused_data_temp_4 * (1)+armdiff_swing_pilot_fused_data_temp
-            # print(f"+++++++++++++++swing_pilot_fused_data_temp2_4:{swing_pilot_fused_data_temp2_4}") 
-            # print(f"-----------积分self.swing_integral_control_4 :{self.swing_integral_control_4 }")
-            # print(f"------斗杆增加-----armdiff_swing_pilot_fused_data_temp:{armdiff_swing_pilot_fused_data_temp}") 
+        # [清理A3] 符号if/else降为条件表达式 (保留原运算顺序, 浮点逐字不变)
+        swing_pilot_fused_data_temp2_4 = (0 - swing_pilot_fused_data_temp_4 - armdiff_swing_pilot_fused_data_temp - 100.0) if dif_swing_angleadd_4 < 0 else (swing_pilot_fused_data_temp_4 + armdiff_swing_pilot_fused_data_temp)
 
         # [震荡修复-组1 O2] 速度阻尼(电气刹车) b档自适应门控: 巡航(|e|>=th)全速不阻尼; 近目标线性接入
         # th=max(15, 0.9*|v|) ≈ 刹车距离 v*(delay+tau), 不用标定实机vmax; 实机y与角度增量反向(bag 694/698)→真速度=-y
@@ -2228,22 +2160,15 @@ class ActionFusedNode:
         swing_pilot_fused_data_temp2_4 = swing_pilot_fused_data_temp2_4 - 24.0 * vel_signed * brake_w
 
 
-        if dif_swing_angle_4 > 180:
-            # swing_pilot_fused_data_temp_end=swing_pilot_fused_data_temp2*(-1);
-            swing_pilot_fused_data_temp_end_4 = swing_pilot_fused_data_temp2_4 * (1)
-            # print(f"+++++++积分self.swing_integral_control_4 :{self.swing_integral_control_4 }")  
-        else:
-            swing_pilot_fused_data_temp_end_4 = swing_pilot_fused_data_temp2_4 * (1)
-            # print(f"444444441swing_pilot_fused_data_temp_end_4:{swing_pilot_fused_data_temp_end_4}")  
+        # [清理] 死分支删除: A修复后 |e|<=180, >180 永不成立; 原两分支同值
+        swing_pilot_fused_data_temp_end_4 = swing_pilot_fused_data_temp2_4
 
         # self.swing_integral_control_4 = self.update_integral_swing_control(-250, 250, 13.0, dif_swing_angleadd_4, 10.0)
         self.swing_integral_control_4 = self.update_integral_swing_control(-200, 200, 15.0, dif_swing_angleadd_4, 15.0)
         self.u_swing_fused_ = (swing_pilot_fused_data_temp_end_4+ self.swing_integral_control_4)
         # [震荡修复-组1 O3] 到位死区+滞环锁存: |e|<1且|v|<3锁存u=0; |e|>2解锁 (b档配套: 速度阈放宽以锁住小幅抖振)
-        if dif_swing_angle_4 < 1.0 and abs(vel_signed) < 3.0:
-            self.swing_hold_latch_ = True
-        elif dif_swing_angle_4 > 2.0:
-            self.swing_hold_latch_ = False
+        # [清理A4] 滞环进入/解锁降为条件表达式链 (带内保持上帧latch, 语义不变)
+        self.swing_hold_latch_ = True if (dif_swing_angle_4 < 1.0 and abs(vel_signed) < 3.0) else (False if dif_swing_angle_4 > 2.0 else getattr(self, 'swing_hold_latch_', False))
         if getattr(self, 'swing_hold_latch_', False):
             self.u_swing_fused_ = 0.0
             # [震荡修复-组1 O3] 锁存期间清积分(输出+累加器): 防 |e|<2 残差逐帧绕满, 解锁瞬间±200踢跳
