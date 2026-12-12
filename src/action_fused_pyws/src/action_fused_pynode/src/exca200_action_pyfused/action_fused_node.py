@@ -1317,8 +1317,30 @@ class ActionFusedNode:
                 self.swing_pilot_fused_data_temp2 = self.swing_pilot_fused_data_temp
                 # print(f"slow---------swing_pilot_fused_data_temp2:{self.swing_pilot_fused_data_temp2}")
 
+        # [震荡修复-组1 O1] 近目标(|e|<10°)幅值×0.5: 压单步冲量治到位超调 (离线扫参定, 待实机复核)
+        if self.dif_swing_angle < 10.0:
+            self.swing_pilot_fused_data_temp = self.swing_pilot_fused_data_temp * 0.5
+            self.swing_pilot_fused_data_temp2 = (0 - self.swing_pilot_fused_data_temp) if self.dif_swing_angleadd < 0 else self.swing_pilot_fused_data_temp
+
+        # [震荡修复-组1 O2] 速度阻尼(电气刹车) b档自适应门控: 巡航(|e|>=th)全速不阻尼; 近目标线性接入
+        # th=max(15, 0.9*|v|) ≈ 刹车距离 v*(delay+tau), 不用标定实机vmax; 实机y与角度增量反向(bag 694/698)→真速度=-y
+        vel_signed = -self.current_velovity_swing_
+        brake_th = max(15.0, 0.9 * abs(vel_signed))
+        brake_w = min(1.0, max(0.0, brake_th - self.dif_swing_angle))
+        self.swing_pilot_fused_data_temp2 = self.swing_pilot_fused_data_temp2 - 24.0 * vel_signed * brake_w
+
         self.swing_integral_control = self.update_integral_swing_control(-250.0, 250, 15.0, self.dif_swing_angleadd, 6.0)
         self.u_swing_fused_ = self.swing_pilot_fused_data_temp2+ self.swing_integral_control
+        # [震荡修复-组1 O3] 到位死区+滞环锁存: |e|<1且|v|<3锁存u=0; |e|>2解锁 (b档配套: 速度阈放宽以锁住小幅抖振)
+        if self.dif_swing_angle < 1.0 and abs(vel_signed) < 3.0:
+            self.swing_hold_latch_ = True
+        elif self.dif_swing_angle > 2.0:
+            self.swing_hold_latch_ = False
+        if getattr(self, 'swing_hold_latch_', False):
+            self.u_swing_fused_ = 0.0
+            # [震荡修复-组1 O3] 锁存期间清积分(输出+累加器): 防 |e|<2 残差逐帧绕满, 解锁瞬间±250踢跳
+            self.swing_integral_control = 0.0
+            self.integral_swing_error = 0.0
         # self.u_swing_fused_ = self.swing_pilot_fused_data_temp2
         print(f"u_swing_fused_:{self.u_swing_fused_}")
         
@@ -2182,6 +2204,10 @@ class ActionFusedNode:
                 else:
                     swing_pilot_fused_data_temp_4 = swing_pilot_fused_data_temp_slow  # 慢
 
+            # [震荡修复-组1 O1] 近目标(|e|<10°)幅值×0.5: 压单步冲量治到位超调 (离线扫参定, 待实机复核)
+            if dif_swing_angle_4 < 10.0:
+                swing_pilot_fused_data_temp_4 = swing_pilot_fused_data_temp_4 * 0.5
+
         if dif_swing_angleadd_4 < 0:  # [缺陷A修复] 方向=sign(最短路径差)
             swing_pilot_fused_data_temp2_4 = 0 - swing_pilot_fused_data_temp_4-armdiff_swing_pilot_fused_data_temp-100.0
             # print(f"------斗杆增加-----armdiff_swing_pilot_fused_data_temp:{armdiff_swing_pilot_fused_data_temp}") 
@@ -2193,6 +2219,13 @@ class ActionFusedNode:
             # print(f"+++++++++++++++swing_pilot_fused_data_temp2_4:{swing_pilot_fused_data_temp2_4}") 
             # print(f"-----------积分self.swing_integral_control_4 :{self.swing_integral_control_4 }")
             # print(f"------斗杆增加-----armdiff_swing_pilot_fused_data_temp:{armdiff_swing_pilot_fused_data_temp}") 
+
+        # [震荡修复-组1 O2] 速度阻尼(电气刹车) b档自适应门控: 巡航(|e|>=th)全速不阻尼; 近目标线性接入
+        # th=max(15, 0.9*|v|) ≈ 刹车距离 v*(delay+tau), 不用标定实机vmax; 实机y与角度增量反向(bag 694/698)→真速度=-y
+        vel_signed = -self.current_velovity_swing_
+        brake_th = max(15.0, 0.9 * abs(vel_signed))
+        brake_w = min(1.0, max(0.0, brake_th - dif_swing_angle_4))
+        swing_pilot_fused_data_temp2_4 = swing_pilot_fused_data_temp2_4 - 24.0 * vel_signed * brake_w
 
 
         if dif_swing_angle_4 > 180:
@@ -2206,6 +2239,16 @@ class ActionFusedNode:
         # self.swing_integral_control_4 = self.update_integral_swing_control(-250, 250, 13.0, dif_swing_angleadd_4, 10.0)
         self.swing_integral_control_4 = self.update_integral_swing_control(-200, 200, 15.0, dif_swing_angleadd_4, 15.0)
         self.u_swing_fused_ = (swing_pilot_fused_data_temp_end_4+ self.swing_integral_control_4)
+        # [震荡修复-组1 O3] 到位死区+滞环锁存: |e|<1且|v|<3锁存u=0; |e|>2解锁 (b档配套: 速度阈放宽以锁住小幅抖振)
+        if dif_swing_angle_4 < 1.0 and abs(vel_signed) < 3.0:
+            self.swing_hold_latch_ = True
+        elif dif_swing_angle_4 > 2.0:
+            self.swing_hold_latch_ = False
+        if getattr(self, 'swing_hold_latch_', False):
+            self.u_swing_fused_ = 0.0
+            # [震荡修复-组1 O3] 锁存期间清积分(输出+累加器): 防 |e|<2 残差逐帧绕满, 解锁瞬间±200踢跳
+            self.swing_integral_control_4 = 0.0
+            self.integral_swing_error = 0.0
         # self.u_swing_fused_ = swing_pilot_fused_data_temp_end_4
         print(f"回转输出u_swing_fused_:{self.u_swing_fused_}")  
         self.calculate_arm4_pilot += 1
