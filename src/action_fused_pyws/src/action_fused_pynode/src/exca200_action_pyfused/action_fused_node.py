@@ -1260,30 +1260,18 @@ class ActionFusedNode:
 
         # printf("ref_swing_angle_temp:%f\n",ref_swing_angle_temp);
 
-        self.dif_swing_angleadd = self.ref_swing_angle - self.amendment_current_angle_swing
+        # [缺陷A修复] 统一带符号最短路径差: 幅值/方向/积分同源, 消除±360移位与wrap别名错配
+        self.dif_swing_angleadd = angle_diff2normal_area(
+            (self.ref_swing_angle % 360) - (self.current_angle_swing_ % 360))
         print(f"00000000000000000dif_swing_angleadd:{self.dif_swing_angleadd}")
         print(f"00000000000000000ref_swing_angle:{self.ref_swing_angle}")
         print(f"00000000000000000amendment_current_angle_swing:{self.amendment_current_angle_swing}")
         
 
-        self.dif_swing_angle = abs(self.ref_swing_angle - self.amendment_current_angle_swing)
-        # cankaojiaodu xianfu
-        if self.dif_swing_angle < 20:
-            self.dif_swing_angle_end = abs(self.dif_swing_angle - self.ref_swing_angle_temp)
-            
-
-            # std::cout<<"dif_swing_angle_end"<<dif_swing_angle_end<<std::endl;
-            # if (dif_swing_angle_end<0) 
-            # {      
-            #     dif_swing_angle_end=0;
-            # }
-        else:
-            self.dif_swing_angle_end = self.dif_swing_angle
+        self.dif_swing_angle = abs(self.dif_swing_angleadd)
+        # [缺陷A修复] 移除 abs(|e|-|K(v)|) 速度补偿与 wrap 别名: 幅值=|最短路径差|
+        self.dif_swing_angle_end = self.dif_swing_angle
         print(f"00000000000000000dif_swing_angle_end:{self.dif_swing_angle_end}")
-
-        # 对异常的差值划归到[-180,+180)之间，正常的差值不作更改
-        # print("Before  self.dif_swing_angle_end_: {}".format(self.dif_swing_angle_end))
-        self.dif_swing_angle_end = abs(angle_diff2normal_area(self.dif_swing_angle_end))
         # print("self.dif_swing_angle_end: {}".format(self.dif_swing_angle_end))
 
         swing_pilot_fused_data_temp_high = interpolate(self.dif_swing_angle_end, gentle_swing_input, gentle_swing_output)
@@ -1296,7 +1284,7 @@ class ActionFusedNode:
         if self.calculate_swing_speed_fast_slow_ < 2:
             self.record_current_angle_swing_ = self.amendment_current_angle_swing
 
-        if self.ref_swing_angle < self.amendment_current_angle_swing:
+        if self.dif_swing_angleadd < 0:  # [缺陷A修复] 方向=sign(最短路径差)
         # if self.swing_clockwise_switch == True:
             self.High_Slow_Switch_Values = self.record_current_angle_swing_ - (self.record_current_angle_swing_ - self.ref_swing_angle) * 0.65
 
@@ -1328,7 +1316,6 @@ class ActionFusedNode:
                 self.swing_pilot_fused_data_temp = swing_pilot_fused_data_temp_slow  # 慢
                 self.swing_pilot_fused_data_temp2 = self.swing_pilot_fused_data_temp
                 # print(f"slow---------swing_pilot_fused_data_temp2:{self.swing_pilot_fused_data_temp2}")
-    
 
         self.swing_integral_control = self.update_integral_swing_control(-250.0, 250, 15.0, self.dif_swing_angleadd, 6.0)
         self.u_swing_fused_ = self.swing_pilot_fused_data_temp2+ self.swing_integral_control
@@ -2076,9 +2063,11 @@ class ActionFusedNode:
         ref_swing_angle_temp_4 = abs(interpolate(self.current_velovity_swing_, real_swing_angle_velocity_input, real_swing_angle_velocity_output))
         print(f"4阶段--角速度current_velovity_swing_:{self.current_velovity_swing_}")
         
-        dif_swing_angleadd_4 = self.wxref_swing_angle - self.amendment_current_angle_swing
+        # [缺陷A修复] 统一带符号最短路径差
+        dif_swing_angleadd_4 = angle_diff2normal_area(
+            (self.wxref_swing_angle % 360) - (self.current_angle_swing_ % 360))
 
-        dif_swing_angle_4 = abs(self.wxref_swing_angle - self.amendment_current_angle_swing)
+        dif_swing_angle_4 = abs(dif_swing_angleadd_4)
         print(f"4阶段-------------wxref_swing_angle:{self.wxref_swing_angle}")
         print(f"4阶段-------------amendment_current_angle_swing:{self.amendment_current_angle_swing}")
         print(f"4阶段-------------dif_swing_angleadd_4:{dif_swing_angleadd_4}")
@@ -2091,15 +2080,8 @@ class ActionFusedNode:
         # print(f"current_angle_bucket_:{self.current_angle_bucket_}")
         # print(f"current_angle_swing_:{self.current_angle_swing_}")
         # cankaojiaodu xianfu
-        if dif_swing_angle_4 < 35:
-            dif_swing_angle_end_4 = abs(dif_swing_angle_4 - ref_swing_angle_temp_4)
-            # std::cout<<"dif_swing_angle_end"<<dif_swing_angle_end<<std::endl;
-            # if (dif_swing_angle_end<0) 
-            # {      
-            #     dif_swing_angle_end=0;
-            # }
-        else:
-            dif_swing_angle_end_4 = dif_swing_angle_4
+        # [缺陷A修复] 移除 abs 速度补偿: 幅值=|最短路径差|
+        dif_swing_angle_end_4 = dif_swing_angle_4
 
         # print(f"---------------------4阶段斗杆轨迹 wxref_arm_angle_after_filter:{self.wxref_arm_angle_after_filter}")
         armdiff_anglepid4 = self.wxref_arm_angle - self.current_angle_arm_
@@ -2137,7 +2119,7 @@ class ActionFusedNode:
         # gentle_swing_output_slow_7 = [0, 0, 150, 300, 400, 400, 400,400, 600, 700, 700]
                 # 对异常的差值划归到[-180,+180)之间，正常的差值不作更改
         print("Before  self.dif_swing_angle_end_: {}".format(dif_swing_angle_end_4))
-        dif_swing_angle_end_4 = abs(angle_diff2normal_area(dif_swing_angle_end_4))
+        # [缺陷A修复] 不再 wrap 别名: 幅值已为|最短路径差|
         print("dif_swing_angle_end_4: {}".format(dif_swing_angle_end_4))
 
         swing_pilot_fused_data_temp_high = interpolate(dif_swing_angle_end_4, gentle_swing_input, gentle_swing_output)
@@ -2166,7 +2148,7 @@ class ActionFusedNode:
 
         else:
             
-            if self.wxref_swing_angle < self.amendment_current_angle_swing:
+            if dif_swing_angleadd_4 < 0:  # [缺陷A修复] 方向=sign(最短路径差)
                 # 取小  self.truck_swive_data_angle  self.wxref_swing_angle
                 truck_swive_data_angle_comp=min(self.wxref_swing_angle,self.truck_swive_data_angle)
                 swing_angle_err=abs(self.record_current_angle_swing_4 - truck_swive_data_angle_comp)
@@ -2199,8 +2181,8 @@ class ActionFusedNode:
                     swing_pilot_fused_data_temp_4 = swing_pilot_fused_data_temp_high  # 用快
                 else:
                     swing_pilot_fused_data_temp_4 = swing_pilot_fused_data_temp_slow  # 慢
- 
-        if self.wxref_swing_angle < self.amendment_current_angle_swing:
+
+        if dif_swing_angleadd_4 < 0:  # [缺陷A修复] 方向=sign(最短路径差)
             swing_pilot_fused_data_temp2_4 = 0 - swing_pilot_fused_data_temp_4-armdiff_swing_pilot_fused_data_temp-100.0
             # print(f"------斗杆增加-----armdiff_swing_pilot_fused_data_temp:{armdiff_swing_pilot_fused_data_temp}") 
             # print(f"+++++++积分self.swing_integral_control_4 :{self.swing_integral_control_4 }")
@@ -2211,7 +2193,7 @@ class ActionFusedNode:
             # print(f"+++++++++++++++swing_pilot_fused_data_temp2_4:{swing_pilot_fused_data_temp2_4}") 
             # print(f"-----------积分self.swing_integral_control_4 :{self.swing_integral_control_4 }")
             # print(f"------斗杆增加-----armdiff_swing_pilot_fused_data_temp:{armdiff_swing_pilot_fused_data_temp}") 
-            
+
 
         if dif_swing_angle_4 > 180:
             # swing_pilot_fused_data_temp_end=swing_pilot_fused_data_temp2*(-1);
