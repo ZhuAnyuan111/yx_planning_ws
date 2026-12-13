@@ -70,6 +70,44 @@ def randomnumber():
     return random_num
 
 
+def swing_amendment_equiv(cur, ref_end, rec_start_end, flag):
+    """[批I S3] 旧 13 分支守卫的扁平闭式等价复刻(逐分支同值, 嵌套 6→1):
+    归一化意图=把 cur 放入 ref 所在圈的对应分段. 与旧版的行为差仅在旧版"并列 if 无 else"的边界缝隙:
+      flag=True 且 ref_end>225 且 rec_start_end∈(0,180): cur==0 / cur==180
+      flag=False 且 ref_end<135 且 rec_start_end∈(180,360): cur==180 / cur==360
+    旧版这些点两个 if 均不命中→amendment 保持上一帧残值(漏赋值缺陷); 新版恒赋值 cur(修复).
+    其余所有点逐位同值. ref_end 仍为旧版单步±360 归一化(C 缺口保留, 不在本批修)."""
+    if flag:
+        if ref_end < 135:
+            return cur - 360 if (cur > 180 and cur < 360) else cur
+        if ref_end > 225:
+            if rec_start_end < 180 and rec_start_end > 0:
+                if cur > 0 and cur < 180:
+                    return cur + 360
+                return cur
+            return cur
+        return cur - 360 if (cur > 270 and cur < 360) else cur
+    if ref_end < 135:
+        if rec_start_end > 180 and rec_start_end < 360:
+            if cur > 180 and cur < 360:
+                return cur - 360
+            return cur
+        return cur
+    if ref_end > 225:
+        return cur + 360 if (cur > 0 and cur < 180) else cur
+    return cur + 360 if (cur > 0 and cur < 90) else cur
+
+
+def swing_ref_end_norm(rec_wxref):
+    """[批I S3] 旧版单步±360 归一化逐字复刻(不修 C 缺口, 行为保真)."""
+    return rec_wxref - 360 if rec_wxref > 360 else (rec_wxref + 360 if rec_wxref < 0 else rec_wxref)
+
+
+# [批I S2] 快慢切换保留旧版 65% 中点公式(行为保真), 仅把 amendment 的 13 分支嵌套守卫换为扁平闭式等价复刻;
+# |e| 域固定/动态阈值扫参均证伪(超调+5.6°或到位+4s: 旧版小超调部分来自守卫归一化的等效早切慢表), 故不动判据域
+SWING_MIDPOINT_FRAC = 0.65
+
+
 class ExcavatorState(IntEnum):
     """挖掘机状态枚举"""
     INITIALIZING = 0
@@ -1132,105 +1170,12 @@ class ActionFusedNode:
  
         # ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++#
 
-                        # record_2_wxref_swing_angle_end=0
-        if self.record_4_wxref_swing_angle > 360:
-            self.record_4_wxref_swing_angle_end= self.record_4_wxref_swing_angle-360
-        
-        else:
-            if self.record_4_wxref_swing_angle <0:
-                self.record_4_wxref_swing_angle_end= self.record_4_wxref_swing_angle+360
-            else:
-                self.record_4_wxref_swing_angle_end= self.record_4_wxref_swing_angle
-                
-        print(f"22222222222record_4_wxref_swing_angle:{self.record_4_wxref_swing_angle}")  
-        print(f"22222222222record_4_wxref_swing_angle_end:{self.record_4_wxref_swing_angle_end}")   
-        print(f"22222222222record_4_current_angle_swing_end:{self.record_4_current_angle_swing_end}")
+        # [批I S3] 废 13 分支嵌套守卫: amendment = 扁平闭式等价复刻(键 record_4, 保留诊断 .x 语义)
+        self.amendment_current_angle_swing = swing_amendment_equiv(
+            self.current_angle_swing_, swing_ref_end_norm(self.record_4_wxref_swing_angle),
+            self.record_4_current_angle_swing_end, self.swing_clockwise_switch)
         self.calculate_arm_pilot += 1
         self.calculate_boom3_pilot += 1
-        # if self.calculate_arm_pilot <1: #30
-        #     self.u_swing_fused_=0
-        
-        # else:
-            # if self.record_4_state==4 and self.seqactionmode == 2:
-
-            #     if self.record_4_swing_clockwise_switch==self.swing_clockwise_switch:
-
-            #         self.current_2_swing_clockwise_switch= not self.swing_clockwise_switch
-            #     else:
-            #         self.current_2_swing_clockwise_switch=self.swing_clockwise_switch
-            # else:
-            #     self.current_2_swing_clockwise_switch=self.swing_clockwise_switch
-            # print(f"当前的方向:{self.current_2_swing_clockwise_switch}") 
-        if self.swing_clockwise_switch == True:                      #回转方向为顺时针
-            if self.record_4_wxref_swing_angle_end < 135:
-                # if self.record_4_wxref_swing_angle_end< 180:
-                if self.current_angle_swing_ > 180 and self.current_angle_swing_ < 360:
-                    self.amendment_current_angle_swing=self.current_angle_swing_ - 360
-                    # self.amendment_current_angle_swing=self.current_angle_swing_
-                    # # printf("222222222222222222222222d:%f\n",self.amendment_current_angle_swing)
-                    print(f"222222222222222222222222amendment_current_angle_swing:{self.amendment_current_angle_swing}")
-                else: 
-                    self.amendment_current_angle_swing=self.current_angle_swing_
-                    # self.amendment_current_angle_swing=self.current_angle_swing_-360
-                    print(f"3333333333amendment_current_angle_swing:{self.amendment_current_angle_swing}")
-            else:
-                if self.record_4_wxref_swing_angle_end > 225:
-                    if self.record_4_current_angle_swing_end < 180 and self.record_4_current_angle_swing_end>0:
-                    # if self.record_4_current_angle_swing_end < 360 and self.record_4_current_angle_swing_end>180:
-                        if self.current_angle_swing_ > 0 and self.current_angle_swing_ < 180:
-                            self.amendment_current_angle_swing=self.current_angle_swing_+ 360
-                            print(f"44444amendment_current_angle_swing:{self.amendment_current_angle_swing}")
-                        if self.current_angle_swing_ > 180 and self.current_angle_swing_ <=360:
-                            self.amendment_current_angle_swing=self.current_angle_swing_
-                            print(f"5555555amendment_current_angle_swing:{self.amendment_current_angle_swing}")
-                    else: 
-                        self.amendment_current_angle_swing=self.current_angle_swing_
-                        print(f"6665amendment_current_angle_swing:{self.amendment_current_angle_swing}")
-                else:
-                    if self.current_angle_swing_ > 270 and self.current_angle_swing_ < 360:
-                        self.amendment_current_angle_swing=self.current_angle_swing_-360
-                        print(f"7777777amendment_current_angle_swing:{self.amendment_current_angle_swing}")
-                    else: 
-                        self.amendment_current_angle_swing=self.current_angle_swing_
-                        # print(f"888888amendment_current_angle_swing:{self.amendment_current_angle_swing}")
-                        # print("True: shunshizhen xiangwei 0")
-
-        else: 
-            if self.record_4_wxref_swing_angle_end < 135:
-                # self.record_2_current_angle_swing__end=
-
-                if self.record_4_current_angle_swing_end > 180 and self.record_4_current_angle_swing_end < 360:
-                    
-                    if self.current_angle_swing_ > 180 and self.current_angle_swing_ < 360:
-                            self.amendment_current_angle_swing=self.current_angle_swing_-360
-                            print(f"-------------00000:{self.amendment_current_angle_swing}")
-                            # print(f"555555:{self.record_2_current_angle_swing_end}")
-                            # print(f"66666:{self.current_angle_swing_}"                   
-                    if self.current_angle_swing_ >=0 and self.current_angle_swing_ < 180:
-                        self.amendment_current_angle_swing=self.current_angle_swing_
-                        print(f"-----------11111111111111amendment_current_angle_swing:{self.amendment_current_angle_swing}")
-
-                else:
-
-                    self.amendment_current_angle_swing=self.current_angle_swing_
-                    print(f"----------2222222222amendment_current_angle_swing:{self.amendment_current_angle_swing}")
-            else:
-                if self.record_4_wxref_swing_angle_end > 225:
-
-                    if self.current_angle_swing_ > 0 and self.current_angle_swing_ < 180:
-                        self.amendment_current_angle_swing=self.current_angle_swing_ + 360
-                        print(f"----333333333333amendment_current_angle_swing:{self.amendment_current_angle_swing}")
-                    else: 
-                        self.amendment_current_angle_swing=self.current_angle_swing_
-                        print(f"----444444444444444amendment_current_angle_swing:{self.amendment_current_angle_swing}")
-                else:
-                    if self.current_angle_swing_ > 0 and self.current_angle_swing_ < 90:
-                        self.amendment_current_angle_swing=self.current_angle_swing_+360
-                        print(f"----55555555555amendment_current_angle_swing:{self.amendment_current_angle_swing}")
-                    else: 
-                        self.amendment_current_angle_swing=self.current_angle_swing_
-                        print(f"----666666666666666amendment_current_angle_swing:{self.amendment_current_angle_swing}")
-                        # print("false: nishizhen xiangwei 0")
 
 
     
@@ -1282,15 +1227,16 @@ class ActionFusedNode:
         # 放200处  calculate_swing_speed_fast_slow_= 0.0; 
         self.calculate_swing_speed_fast_slow_ += 1
         if self.calculate_swing_speed_fast_slow_ < 2:
+            # [批I S3] 入口快照=amendment(旧语义逐字保留)
             self.record_current_angle_swing_ = self.amendment_current_angle_swing
 
-        # [清理] 快/慢选择降嵌套: if/else 改条件表达式 (语义不变)
+        # [批I S2/S3] 65% 中点公式逐字保留; amendment 已为扁平闭式等价复刻(废 13 分支守卫)
         if self.dif_swing_angleadd < 0:  # [缺陷A修复] 方向=sign(最短路径差)
-            self.High_Slow_Switch_Values = self.record_current_angle_swing_ - (self.record_current_angle_swing_ - self.ref_swing_angle) * 0.65
+            self.High_Slow_Switch_Values = self.record_current_angle_swing_ - (self.record_current_angle_swing_ - self.ref_swing_angle) * SWING_MIDPOINT_FRAC
             self.swing_pilot_fused_data_temp = swing_pilot_fused_data_temp_high if self.amendment_current_angle_swing > self.High_Slow_Switch_Values else swing_pilot_fused_data_temp_slow
             self.swing_pilot_fused_data_temp2 = 0 - self.swing_pilot_fused_data_temp
         else:
-            self.High_Slow_Switch_Values = self.record_current_angle_swing_ + (self.ref_swing_angle - self.record_current_angle_swing_) * 0.65
+            self.High_Slow_Switch_Values = self.record_current_angle_swing_ + (self.ref_swing_angle - self.record_current_angle_swing_) * SWING_MIDPOINT_FRAC
             self.swing_pilot_fused_data_temp = swing_pilot_fused_data_temp_high if self.amendment_current_angle_swing < self.High_Slow_Switch_Values else swing_pilot_fused_data_temp_slow
             self.swing_pilot_fused_data_temp2 = self.swing_pilot_fused_data_temp
 
@@ -1972,84 +1918,10 @@ class ActionFusedNode:
         #         self.record_2_wxref_swing_angle= self.record_3_wxref_swing_angle
         #         self.record_2_current_angle_swing_end=self.record_3_current_angle_swing_end
 
-                # record_2_wxref_swing_angle_end=0
-        # [清理A1] 归一化三层嵌套降为条件表达式链 (语义不变: 仍单步±360, 不修C缺口)
-        _r2 = self.record_2_wxref_swing_angle
-        self.record_2_wxref_swing_angle_end = _r2 - 360 if _r2 > 360 else (_r2 + 360 if _r2 < 0 else _r2)
-        print(f"4阶段++++++++++record_2_wxref_swing_angle_end:%:{self.record_2_wxref_swing_angle_end}")
-        print(f"4阶段++++++++++record_2_wxref_swing_angle:%:{self.record_2_wxref_swing_angle}")
-       
-
-        print(f"4阶段++++++++++:%:{self.swing_clockwise_switch}")
-        print("current_angle_swing_{}".format(self.current_angle_swing_))
-        if self.swing_clockwise_switch == True:                      #回转方向为顺时针
-            if self.record_2_wxref_swing_angle_end < 135:
-                # if self.current_angle_swing_ > 180 and self.current_angle_swing_ < 360:
-                if self.current_angle_swing_ > 180 and self.current_angle_swing_ < 360:
-                    self.amendment_current_angle_swing=self.current_angle_swing_ - 360
-                    print(f"4阶段1111111111111111111amendment_current_angle_swing:{self.amendment_current_angle_swing}")
-                else: 
-                    self.amendment_current_angle_swing=self.current_angle_swing_
-                    # self.amendment_current_angle_swing=self.current_angle_swing_-360
-                    print(f"4阶段222222222222222amendment_current_angle_swing:{self.amendment_current_angle_swing}")
-            else:
-                if self.record_2_wxref_swing_angle_end > 225:
-                    if self.record_2_current_angle_swing_end < 180 and self.record_2_current_angle_swing_end>0:
-                        if self.current_angle_swing_ > 0 and self.current_angle_swing_ < 180:
-                            self.amendment_current_angle_swing=self.current_angle_swing_+360
-                            print(f"4阶段3333333333333333amendment_current_angle_swing:{self.amendment_current_angle_swing}")
-                        
-                        if self.current_angle_swing_ > 180 and self.current_angle_swing_ <=360:
-                            self.amendment_current_angle_swing=self.current_angle_swing_ 
-                            print(f"4阶段4444444444444444amendment_current_angle_swing:{self.amendment_current_angle_swing}")
-                    else: 
-                        self.amendment_current_angle_swing=self.current_angle_swing_
-                        print(f"4阶段555555555555555amendment_current_angle_swing:{self.amendment_current_angle_swing}")
-                else:
-                    # self.amendment_current_angle_swing=self.current_angle_swing_/
-                    if self.current_angle_swing_ > 270 and self.current_angle_swing_ < 360:
-                        self.amendment_current_angle_swing=self.current_angle_swing_-360
-                        print(f"4阶段66666666666amendment_current_angle_swing:{self.amendment_current_angle_swing}")
-                    else:
-                        self.amendment_current_angle_swing=self.current_angle_swing_
-                        print(f"4阶段7777777777777773amendment_current_angle_swing:{self.amendment_current_angle_swing}")
-
-                    # print("True: shunshizhen xiangwei 0")
-
-        else: 
-            if self.record_2_wxref_swing_angle_end < 135:
-                # self.record_2_current_angle_swing__end=
-                if self.record_2_current_angle_swing_end < 360 and self.record_2_current_angle_swing_end>180:
-
-                    if self.current_angle_swing_ > 180 and self.current_angle_swing_ < 360:
-                        self.amendment_current_angle_swing=self.current_angle_swing_ - 360
-                        print(f"4阶段-------------1111amendment_current_angle_swing:{self.amendment_current_angle_swing}")
-
-                    if self.current_angle_swing_ >=0 and self.current_angle_swing_ < 180:
-                            self.amendment_current_angle_swing=self.current_angle_swing_
-                            print(f"4阶段-------------2222amendment_current_angle_swing:{self.amendment_current_angle_swing}")
-
-                else:
-                    self.amendment_current_angle_swing=self.current_angle_swing_
-                    print(f"4阶段-------------333333amendment_current_angle_swing:{self.amendment_current_angle_swing}")
-            else:
-                if self.record_2_wxref_swing_angle_end > 225:
-
-                    if self.current_angle_swing_ > 0 and self.current_angle_swing_ < 180:
-                        self.amendment_current_angle_swing=self.current_angle_swing_ + 360
-                        print(f"4阶段------------3333amendment_current_angle_swing:{self.amendment_current_angle_swing}")
-                    else: 
-                        self.amendment_current_angle_swing=self.current_angle_swing_
-                        print(f"4阶段-------------4444amendment_current_angle_swing:{self.amendment_current_angle_swing}")
-                else:
-                    if self.current_angle_swing_ > 0 and self.current_angle_swing_ < 90:
-                        self.amendment_current_angle_swing=self.current_angle_swing_ + 360
-                        print(f"4阶段-------------5555amendment_current_angle_swing:{self.amendment_current_angle_swing}")
-                    else: 
-                        self.amendment_current_angle_swing=self.current_angle_swing_
-                        print(f"4阶段-------------6666amendment_current_angle_swing:{self.amendment_current_angle_swing}")
-                
-                        # print("false: nishizhen xiangwei 0")
+        # [批I S3] 废 13 分支嵌套守卫: amendment = 扁平闭式等价复刻(键 record_2, 保留诊断 .x 语义)
+        self.amendment_current_angle_swing = swing_amendment_equiv(
+            self.current_angle_swing_, swing_ref_end_norm(self.record_2_wxref_swing_angle),
+            self.record_2_current_angle_swing_end, self.swing_clockwise_switch)
 
         real_swing_angle_velocity_input = [-40, -40, -32, -18, -9, -2, 0, 2, 9, 18, 32, 40, 40]  # -左 +右dps = °/s 范围  -327dps 至 +327dps
         real_swing_angle_velocity_output = [15, 15, 15, 10, 5, 2, 0, 2, 5, 10, 15, 15, 15]  # jisuancuowu 
@@ -2125,6 +1997,7 @@ class ActionFusedNode:
         # 放200处  calculate_swing_speed_fast_slow_= 0.0; 
         self.calculate_swing_speed_fast_slow_4 += 1
         if self.calculate_swing_speed_fast_slow_4 < 2:
+                # [批I S3] 入口快照=amendment(旧语义逐字保留; 兼供诊断话题 .y)
                 self.record_current_angle_swing_4 = self.amendment_current_angle_swing
 
                 # print(f"self.amendment_current_angle_swing:{self.amendment_current_angle_swing}")
@@ -2136,8 +2009,7 @@ class ActionFusedNode:
             swing_pilot_fused_data_temp_4 = 0 if self.current_angle_boom_ < 12 else swing_pilot_fused_data_temp_slow
             print(f"5阶段 swing_pilot_fused_data_temp_4:{swing_pilot_fused_data_temp_4}")
         else:
-            # [清理A2] 方向if/else省去: 两方向切换点公式代数恒等(record-(record-comp)*p == record+(comp-record)*p, 浮点逐位同);
-            # 仅 comp 取 min/max 与快判据方向随 sign(e) 变; _4_5 无其他读者, 统一写 _4
+            # [批I S2/S3] 65% 中点公式逐字保留(comp=min/max 随 sign(e)); amendment 已为扁平闭式等价复刻
             truck_swive_data_angle_comp = min(self.wxref_swing_angle, self.truck_swive_data_angle) if dif_swing_angleadd_4 < 0 else max(self.wxref_swing_angle, self.truck_swive_data_angle)
             swing_angle_err = abs(self.record_current_angle_swing_4 - truck_swive_data_angle_comp)
             swing_angle_percent = interpolate(swing_angle_err, gentle_swing_angle_input, gentle_swing_angle_output)
