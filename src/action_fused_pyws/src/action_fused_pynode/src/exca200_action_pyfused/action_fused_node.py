@@ -70,6 +70,38 @@ def randomnumber():
     return random_num
 
 
+def swing_error_with_intent(ref, cur, flag, entry):
+    """[批I S1] 带方向意图的回转误差.
+    ref 在 [0,360) 的正常工况恒返回最短路径差(与缺陷A版逐位一致, 无条件);
+    仅当五键齐备才走长边(上游单调化 ref 编码的避线缆/连续回转意图):
+      1) ref 越界: ref<0 或 ref>=360 (长边意图的唯一可靠证据; 实机bag ref域 -88.398~394.726,
+         越界帧 135+387; 而 ref∈[0,360) 的帧长边命中=0 → 卷绕ref不得改判, 否则正常工况被翻向)
+      2) 解卷绕后 |d|>180 (d=ref-cur 循环±360 归一到 (-360,360])
+      3) 与 flag 意图同向 (True=顺时针=角度减小; 实机bag互证 False→dq>0 383/506, True→dq<0 169/192)
+      4) |短边|>20° (近目标一律短边, 防 2° 误差走 358°)
+      5) 剩余弧长 |d| <= 意图总弧长 |ref-entry| 且同向 (entry=阶段入口角别名;
+         越过目标后剩余弧长会反超总弧长 → 必须最短路径回收超调, 不得命令整圈;
+         实机bag t=52.3 ref=394.726/cur=55.17/entry=287.81 实证: 短边-20.45 而长边+339.55)
+    任一不满足→回退最短路径差, 不引入新的长边正反馈路径."""
+    e_short = angle_diff2normal_area((ref % 360) - (cur % 360))
+    if 0.0 <= ref < 360.0:
+        return e_short
+    d = ref - cur
+    while d > 360.0:
+        d -= 360.0
+    while d < -360.0:
+        d += 360.0
+    if abs(d) > 180.0 and abs(e_short) > 20.0 and ((d < 0) == bool(flag)):
+        total = ref - (entry % 360.0)
+        while total > 360.0:
+            total -= 360.0
+        while total < -360.0:
+            total += 360.0
+        if abs(d) <= abs(total) + 1e-9 and ((d < 0) == (total < 0)):
+            return d
+    return e_short
+
+
 def swing_amendment_equiv(cur, ref_end, rec_start_end, flag):
     """[批I S3] 旧 13 分支守卫的扁平闭式等价复刻(逐分支同值, 嵌套 6→1):
     归一化意图=把 cur 放入 ref 所在圈的对应分段. 与旧版的行为差仅在旧版"并列 if 无 else"的边界缝隙:
@@ -1205,9 +1237,12 @@ class ActionFusedNode:
 
         # printf("ref_swing_angle_temp:%f\n",ref_swing_angle_temp);
 
-        # [缺陷A修复] 统一带符号最短路径差: 幅值/方向/积分同源, 消除±360移位与wrap别名错配
-        self.dif_swing_angleadd = angle_diff2normal_area(
-            (self.ref_swing_angle % 360) - (self.current_angle_swing_ % 360))
+        # [批I S1] 误差=带方向意图的最短路径差(ref∈[0,360) 与缺陷A版逐位一致; 五键齐备才走长边)
+        # entry: 首帧用 amendment(快照尚未写), 其后用入口快照 record_current_angle_swing_
+        self.dif_swing_angleadd = swing_error_with_intent(
+            self.ref_swing_angle, self.current_angle_swing_, self.swing_clockwise_switch,
+            self.amendment_current_angle_swing if self.calculate_swing_speed_fast_slow_ < 1
+            else self.record_current_angle_swing_)
         print(f"00000000000000000dif_swing_angleadd:{self.dif_swing_angleadd}")
         print(f"00000000000000000ref_swing_angle:{self.ref_swing_angle}")
         print(f"00000000000000000amendment_current_angle_swing:{self.amendment_current_angle_swing}")
@@ -1929,9 +1964,12 @@ class ActionFusedNode:
         ref_swing_angle_temp_4 = abs(interpolate(self.current_velovity_swing_, real_swing_angle_velocity_input, real_swing_angle_velocity_output))
         print(f"4阶段--角速度current_velovity_swing_:{self.current_velovity_swing_}")
         
-        # [缺陷A修复] 统一带符号最短路径差
-        dif_swing_angleadd_4 = angle_diff2normal_area(
-            (self.wxref_swing_angle % 360) - (self.current_angle_swing_ % 360))
+        # [批I S1] 误差=带方向意图的最短路径差(ref∈[0,360) 与缺陷A版逐位一致; 五键齐备才走长边)
+        # entry: 首帧用 amendment(快照尚未写), 其后用入口快照 record_current_angle_swing_4
+        dif_swing_angleadd_4 = swing_error_with_intent(
+            self.wxref_swing_angle, self.current_angle_swing_, self.swing_clockwise_switch,
+            self.amendment_current_angle_swing if self.calculate_swing_speed_fast_slow_4 < 1
+            else self.record_current_angle_swing_4)
 
         dif_swing_angle_4 = abs(dif_swing_angleadd_4)
         print(f"4阶段-------------wxref_swing_angle:{self.wxref_swing_angle}")
