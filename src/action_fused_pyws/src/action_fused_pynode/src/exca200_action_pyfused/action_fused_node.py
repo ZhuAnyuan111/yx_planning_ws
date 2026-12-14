@@ -123,7 +123,11 @@ def swing_error_by_direction(ref, cur, flag, ref_raw, arc, long_lock, restart, a
 
 
 def swing_amendment_equiv(cur, ref_end, rec_start_end, flag):
-    """[批I S3] 旧 13 分支守卫的扁平闭式等价复刻(逐分支同值, 嵌套 6→1):
+    """[批I S3] 旧内联守卫的早退式纯函数等价复刻(逐分支同值):
+    旧守卫实测(AST): 15 个 If 节点 / 14 条 amendment 赋值 / 最大 4 层嵌套 / 13(P2)~14(P4) 条 print,
+      内联于控制器使 P2/P4 整函数最大 if 嵌套达 5 层; 本函数把它移出为无副作用纯函数
+      (10 个 return 早退, 无 else 链/无 print/不写任何 self 属性), 控制器侧降为 1 行调用,
+      P2/P4 整函数最大 if 嵌套 5→2. 注: 本函数内部仍为 4 层 if(与旧守卫同构), 非"扁平".
     归一化意图=把 cur 放入 ref 所在圈的对应分段. 与旧版的行为差仅在旧版"并列 if 无 else"的边界缝隙:
       flag=True 且 ref_end>225 且 rec_start_end∈(0,180): cur==0 / cur==180
       flag=False 且 ref_end<135 且 rec_start_end∈(180,360): cur==180 / cur==360
@@ -156,7 +160,7 @@ def swing_ref_end_norm(rec_wxref):
     return rec_wxref - 360 if rec_wxref > 360 else (rec_wxref + 360 if rec_wxref < 0 else rec_wxref)
 
 
-# [批I S2] 快慢切换保留旧版 65% 中点公式(行为保真), 仅把 amendment 的 13 分支嵌套守卫换为扁平闭式等价复刻;
+# [批I S2] 快慢切换保留旧版 65% 中点公式(最短路径模式行为保真), 仅把 amendment 的内联嵌套守卫(15 If/14 赋值)换为纯函数等价复刻;
 # |e| 域固定/动态阈值扫参均证伪(超调+5.6°或到位+4s: 旧版小超调部分来自守卫归一化的等效早切慢表), 故不动判据域
 SWING_MIDPOINT_FRAC = 0.65
 # [批II T2] 进入该范围即一次性锁存切最短路径(本次转动内不再回长边)
@@ -1232,7 +1236,7 @@ class ActionFusedNode:
  
         # ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++#
 
-        # [批I S3] 废 13 分支嵌套守卫: amendment = 扁平闭式等价复刻(键 record_4, 保留诊断 .x 语义)
+        # [批I S3] 废内联嵌套守卫(15 If/14 赋值/13 print): amendment = 纯函数等价复刻(键 record_4, 保留诊断 .x 语义)
         self.amendment_current_angle_swing = swing_amendment_equiv(
             self.current_angle_swing_, swing_ref_end_norm(self.record_4_wxref_swing_angle),
             self.record_4_current_angle_swing_end, self.swing_clockwise_switch)
@@ -1994,7 +1998,7 @@ class ActionFusedNode:
         #         self.record_2_wxref_swing_angle= self.record_3_wxref_swing_angle
         #         self.record_2_current_angle_swing_end=self.record_3_current_angle_swing_end
 
-        # [批I S3] 废 13 分支嵌套守卫: amendment = 扁平闭式等价复刻(键 record_2, 保留诊断 .x 语义)
+        # [批I S3] 废内联嵌套守卫(15 If/14 赋值/14 print): amendment = 纯函数等价复刻(键 record_2, 保留诊断 .x 语义)
         self.amendment_current_angle_swing = swing_amendment_equiv(
             self.current_angle_swing_, swing_ref_end_norm(self.record_2_wxref_swing_angle),
             self.record_2_current_angle_swing_end, self.swing_clockwise_switch)
