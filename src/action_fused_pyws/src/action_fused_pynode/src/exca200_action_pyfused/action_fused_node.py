@@ -70,36 +70,56 @@ def randomnumber():
     return random_num
 
 
-def swing_error_with_intent(ref, cur, flag, entry):
-    """[批I S1] 带方向意图的回转误差.
-    ref 在 [0,360) 的正常工况恒返回最短路径差(与缺陷A版逐位一致, 无条件);
-    仅当五键齐备才走长边(上游单调化 ref 编码的避线缆/连续回转意图):
-      1) ref 越界: ref<0 或 ref>=360 (长边意图的唯一可靠证据; 实机bag ref域 -88.398~394.726,
-         越界帧 135+387; 而 ref∈[0,360) 的帧长边命中=0 → 卷绕ref不得改判, 否则正常工况被翻向)
-      2) 解卷绕后 |d|>180 (d=ref-cur 循环±360 归一到 (-360,360])
-      3) 与 flag 意图同向 (True=顺时针=角度减小; 实机bag互证 False→dq>0 383/506, True→dq<0 169/192)
-      4) |短边|>20° (近目标一律短边, 防 2° 误差走 358°)
-      5) 剩余弧长 |d| <= 意图总弧长 |ref-entry| 且同向 (entry=阶段入口角别名;
-         越过目标后剩余弧长会反超总弧长 → 必须最短路径回收超调, 不得命令整圈;
-         实机bag t=52.3 ref=394.726/cur=55.17/entry=287.81 实证: 短边-20.45 而长边+339.55)
-    任一不满足→回退最短路径差, 不引入新的长边正反馈路径."""
+def swing_error_by_direction(ref, cur, flag, ref_raw, arc, long_lock, restart, allow_long=True):
+    """[批II T2] 按上游回转方向意图计算回转误差(本次转动内一次性锁存).
+    上游已限定 ref∈[0,360), "目标越界"不再是意图证据(批I S1 五键判据已作废),
+    改用上游回转方向 flag 作证据. 语义:
+      同一次转动**开始时**若 |最短路径差|>20° 且上游方向与最短路径相反 → 沿上游方向走长边;
+      回转过程中一旦进入 20° 范围 → 改用最短路径, 且**本次转动内不再回到长边**(一次性锁存).
+    一次性锁存消除了 20° 边界的命令不连续: 长边趋近目标时剩余弧长单调降到 0,
+      进入 20° 的瞬间 e_long == e_short, 输出连续; 锁存后超调由最短路径回收, 不会命令整圈.
+    参数:
+      ref       本帧实际参考(P2 为 wxref+randomnumber() 抖动后, P4 为 wxref)
+      cur       当前回转角(入口已 %360 归一化)
+      flag      上游回转方向: True=顺时针=角度减小
+      ref_raw   未加抖动的原始参考, **所有阈值判定专用**(起始 20° 与锁存解除 20° 同源;
+                防 ±1.5 抖动把边界推来推去 —— 批I R1 教训 + 批II R1 探针实测)
+      arc       本次转动带符号总弧长(起始/重判时确定, 之后不变), 供长边剩余弧长与快慢中点使用
+      long_lock 是否处于长边模式(控制器持有的状态)
+      restart   本次转动重新开始: 阶段首帧(计数器<1) 或 上游目标跳变>SWING_RETARGET_DEG
+      allow_long False 用于 phase5(保持/卸载段): 计数器每帧重置会使锁存失效, 故一律最短路径
+    返回 (e, long_lock, arc). 非有限值一律回退最短路径(normalize_angle 对 inf/nan 原样透传至此).
+    起始判定与重判时机由控制器给出 restart, 几何与锁存推进集中于本函数(单一来源, P2/P4 不重复)."""
     e_short = angle_diff2normal_area((ref % 360) - (cur % 360))
-    if 0.0 <= ref < 360.0:
-        return e_short
-    d = ref - cur
-    while d > 360.0:
-        d -= 360.0
-    while d < -360.0:
-        d += 360.0
-    if abs(d) > 180.0 and abs(e_short) > 20.0 and ((d < 0) == bool(flag)):
-        total = ref - (entry % 360.0)
-        while total > 360.0:
-            total -= 360.0
-        while total < -360.0:
-            total += 360.0
-        if abs(d) <= abs(total) + 1e-9 and ((d < 0) == (total < 0)):
-            return d
-    return e_short
+    if not (math.isfinite(ref) and math.isfinite(cur) and math.isfinite(ref_raw)):
+        return e_short, False, e_short
+    if not allow_long:
+        return e_short, False, e_short
+    # [批II R1] 阈值判定一律用无抖动误差: 若锁存解除用含抖动的 e_short,
+    # 则 |e0|∈(20,21.5] 的起始帧会被抖动立即抹除长边(实测 35 组中 4 组), 与起始判定不同源
+    e_raw = angle_diff2normal_area((ref_raw % 360) - (cur % 360))
+    if restart:
+        # 起始判定: 上游方向与最短路径相反才走长边
+        if abs(e_raw) > SWING_SHORT_LOCK_DEG and ((e_raw < 0) != bool(flag)):
+            arc = e_raw - 360.0 if e_raw > 0.0 else e_raw + 360.0
+            long_lock = True
+        else:
+            arc = e_raw
+            long_lock = False
+    if long_lock:
+        # 沿 arc 方向展开剩余弧长: 趋近目标时 e_short 与 arc 同号 → e_long == e_short(切换点连续)
+        e_long = e_short
+        if arc < 0.0 and e_short > 0.0:
+            e_long = e_short - 360.0
+        elif arc > 0.0 and e_short < 0.0:
+            e_long = e_short + 360.0
+        # 进入20°(无抖动判定)→一次性切最短; |e_long|>|arc|+容差 为粗大跳变兜底(单帧物理位移约4°, 正常不触发);
+        # 容差取 2×抖动幅值, 且 restart 帧不判(该帧 |e_long|≈|arc|, 抖动会误取消长边)
+        if abs(e_raw) <= SWING_SHORT_LOCK_DEG or (
+                not restart and abs(e_long) > abs(arc) + SWING_ARC_TOL_DEG):
+            return e_short, False, arc
+        return e_long, True, arc
+    return e_short, False, arc
 
 
 def swing_amendment_equiv(cur, ref_end, rec_start_end, flag):
@@ -139,6 +159,12 @@ def swing_ref_end_norm(rec_wxref):
 # [批I S2] 快慢切换保留旧版 65% 中点公式(行为保真), 仅把 amendment 的 13 分支嵌套守卫换为扁平闭式等价复刻;
 # |e| 域固定/动态阈值扫参均证伪(超调+5.6°或到位+4s: 旧版小超调部分来自守卫归一化的等效早切慢表), 故不动判据域
 SWING_MIDPOINT_FRAC = 0.65
+# [批II T2] 进入该范围即一次性锁存切最短路径(本次转动内不再回长边)
+SWING_SHORT_LOCK_DEG = 20.0
+# [批II T2] 上游目标跳变阈值: wxref 是连续轨迹每帧微变, 若用"任何不等"判重判会使锁存每帧失效
+SWING_RETARGET_DEG = 10.0
+# [批II T2] 长边粗大跳变兜底容差 = 2× randomnumber() 抖动幅值(±1.5)
+SWING_ARC_TOL_DEG = 3.0
 
 
 class ExcavatorState(IntEnum):
@@ -197,6 +223,14 @@ class ActionFusedNode:
         self.record_4_current_angle_swing_end: float = 0.0
         self.amendment_current_angle_swing: float = 0.0
         self.record_4_wxref_swing_angle_end: float = 0.0
+        # [批II T2] 方向意图锁存状态(P2 无后缀 / P4 带 _4): 长边模式、本次转动总弧长、目标快照
+        # 阶段首帧(计数器<1)必重判 → 锁存不会跨阶段泄漏, 故无需在 run() 各重置点额外清零
+        self.swing_long_lock_ = False
+        self.swing_arc_: float = 0.0
+        self.swing_ref_prev_: float = 0.0
+        self.swing_long_lock_4 = False
+        self.swing_arc_4: float = 0.0
+        self.swing_ref_prev_4: float = 0.0
 
         self.record_3_wxref_swing_angle: float = 0.0
         self.record_3_current_angle_swing_end: float = 0.0
@@ -952,8 +986,10 @@ class ActionFusedNode:
         # self.angular_velocity.data = msg.ang_y
 
     def normalize_angle(self, angle):
-        """将角度归一化到 [0, 360) 的范围内"""
-        return angle % 360.0
+        """将角度归一化到 [0, 360) 的范围内.
+        [批II T1] 非有限值(inf/nan)原样透传: %360 对 inf 返回 nan 会掩盖故障,
+        透传后由误差函数的 isfinite 守卫回退最短路径."""
+        return angle % 360.0 if math.isfinite(angle) else angle
     def excavator_state_process_data(self):
         if self.mpc_switch_ == False:
             self.excavator_state.data = int(ExcavatorState.INITIALIZING)
@@ -1231,12 +1267,16 @@ class ActionFusedNode:
 
         # printf("ref_swing_angle_temp:%f\n",ref_swing_angle_temp);
 
-        # [批I S1] 误差=带方向意图的最短路径差(ref∈[0,360) 与缺陷A版逐位一致; 五键齐备才走长边)
-        # entry: 首帧用 amendment(快照尚未写), 其后用入口快照 record_current_angle_swing_
-        self.dif_swing_angleadd = swing_error_with_intent(
+        # [批II T2] 误差=按上游回转方向意图(本次转动起始|e|>20°且方向与最短相反→走长边;
+        # 进入20°→一次性锁存切最短, 不再回长边). restart=阶段首帧 或 目标跳变>10°
+        # ref_raw 传未加抖动的 wxref: 起始判定不受 randomnumber()(±1.5) 影响(批I R1 教训)
+        _restart = (self.calculate_swing_speed_fast_slow_ < 1
+                    or abs(angle_diff2normal_area(self.wxref_swing_angle - self.swing_ref_prev_))
+                    > SWING_RETARGET_DEG)
+        self.dif_swing_angleadd, self.swing_long_lock_, self.swing_arc_ = swing_error_by_direction(
             self.ref_swing_angle, self.current_angle_swing_, self.swing_clockwise_switch,
-            self.amendment_current_angle_swing if self.calculate_swing_speed_fast_slow_ < 1
-            else self.record_current_angle_swing_)
+            self.wxref_swing_angle, self.swing_arc_, self.swing_long_lock_, _restart)
+        self.swing_ref_prev_ = self.wxref_swing_angle
         print(f"00000000000000000dif_swing_angleadd:{self.dif_swing_angleadd}")
         print(f"00000000000000000ref_swing_angle:{self.ref_swing_angle}")
         print(f"00000000000000000amendment_current_angle_swing:{self.amendment_current_angle_swing}")
@@ -1958,12 +1998,16 @@ class ActionFusedNode:
         ref_swing_angle_temp_4 = abs(interpolate(self.current_velovity_swing_, real_swing_angle_velocity_input, real_swing_angle_velocity_output))
         print(f"4阶段--角速度current_velovity_swing_:{self.current_velovity_swing_}")
         
-        # [批I S1] 误差=带方向意图的最短路径差(ref∈[0,360) 与缺陷A版逐位一致; 五键齐备才走长边)
-        # entry: 首帧用 amendment(快照尚未写), 其后用入口快照 record_current_angle_swing_4
-        dif_swing_angleadd_4 = swing_error_with_intent(
+        # [批II T2] 误差=按上游回转方向意图(同 P2); allow_long=False 用于 phase5:
+        # 该段计数器每帧重置会使锁存失效, 故保持/卸载段一律最短路径(批I R3)
+        _restart4 = (self.calculate_swing_speed_fast_slow_4 < 1
+                     or abs(angle_diff2normal_area(self.wxref_swing_angle - self.swing_ref_prev_4))
+                     > SWING_RETARGET_DEG)
+        dif_swing_angleadd_4, self.swing_long_lock_4, self.swing_arc_4 = swing_error_by_direction(
             self.wxref_swing_angle, self.current_angle_swing_, self.swing_clockwise_switch,
-            self.amendment_current_angle_swing if self.calculate_swing_speed_fast_slow_4 < 1
-            else self.record_current_angle_swing_4)
+            self.wxref_swing_angle, self.swing_arc_4, self.swing_long_lock_4, _restart4,
+            self.seqactionmode != 5)
+        self.swing_ref_prev_4 = self.wxref_swing_angle
 
         dif_swing_angle_4 = abs(dif_swing_angleadd_4)
         print(f"4阶段-------------wxref_swing_angle:{self.wxref_swing_angle}")
