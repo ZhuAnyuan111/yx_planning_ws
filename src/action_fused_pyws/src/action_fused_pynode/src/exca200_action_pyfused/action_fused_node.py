@@ -108,7 +108,7 @@ def swing_amendment_equiv(cur, ref_end, rec_start_end, flag):
       flag=True 且 ref_end>225 且 rec_start_end∈(0,180): cur==0 / cur==180
       flag=False 且 ref_end<135 且 rec_start_end∈(180,360): cur==180 / cur==360
     旧版这些点两个 if 均不命中→amendment 保持上一帧残值(漏赋值缺陷); 新版恒赋值 cur(修复).
-    其余所有点逐位同值. ref_end 仍为旧版单步±360 归一化(C 缺口保留, 不在本批修)."""
+    其余所有点逐位同值. [批II T1] 入口已统一 %360, 故 ref_end 实际已∈[0,360)(C 缺口在入口修掉)."""
     if flag:
         if ref_end < 135:
             return cur - 360 if (cur > 180 and cur < 360) else cur
@@ -131,7 +131,8 @@ def swing_amendment_equiv(cur, ref_end, rec_start_end, flag):
 
 
 def swing_ref_end_norm(rec_wxref):
-    """[批I S3] 旧版单步±360 归一化逐字复刻(不修 C 缺口, 行为保真)."""
+    """[批I S3] 旧版单步±360 归一化逐字复刻.
+    [批II T1] 上游入口已统一 %360, 本函数在实际输入域[0,360)上为恒等映射, 保留作防御与行为保真."""
     return rec_wxref - 360 if rec_wxref > 360 else (rec_wxref + 360 if rec_wxref < 0 else rec_wxref)
 
 
@@ -674,19 +675,20 @@ class ActionFusedNode:
 
     def DigPoint_angleCallback(self, msg: Point): 
         # self.current_angle_swing_ = msg.x
-        self.digpoint_angle = msg.x
+        self.digpoint_angle = self.normalize_angle(msg.x)  # [批II T1] 统一归一化到[0,360)
 
         # print(f"挖掘点角度digpoint_angle:{self.digpoint_angle}")
 
     def clean_digPointCallback(self, msg: Quaternion):
         """/clean_digPoint：x 为清台阶段挖掘点"""
-        self.clean_digpoint_angle = msg.x
+        self.clean_digpoint_angle = self.normalize_angle(msg.x)  # [批II T1]
         self.clean_digpoint_received = True
         # print(f"清台阶段挖掘点clean_digpoint_angle:{self.clean_digpoint_angle}")
 
     def rear_cableCallback(self, msg: Point):
-        self.record_7_wxref_swing_angle = msg.x
-        self.rear_cable_deg = msg.y
+        # [批II T1] 线缆角统一归一化(lb/ub 下方仍 %360, 幂等)
+        self.record_7_wxref_swing_angle = self.normalize_angle(msg.x)
+        self.rear_cable_deg = self.normalize_angle(msg.y)
         print("self.rear_cable_deg = msg.y {}".format(self.rear_cable_deg))
         self.angle_cable_lb_deg  = (self.rear_cable_deg - 5)%360
         self.angle_cable_ub_deg = (self.rear_cable_deg + 5)%360
@@ -829,9 +831,10 @@ class ActionFusedNode:
     def SwingTopicCallback(self, msg: Point):
         # self.current_angle_swing_ = msg.x
         self.current_velovity_swing_ = msg.y
-        self.ref_angle_swing_ = msg.z
+        self.ref_angle_swing_ = self.normalize_angle(msg.z)  # [批II T1]
     def heading2swingCallback(self, msg: Float32):
-        self.current_angle_swing_ = msg.data
+        # [批II T1] 当前角归一化: 线缆功能安全扇区判据与 amendment 分段阈值均假设 cur∈[0,360)
+        self.current_angle_swing_ = self.normalize_angle(msg.data)
         # print(f"current_angle_swing_:{self.current_angle_swing_}")
 
 
@@ -845,14 +848,9 @@ class ActionFusedNode:
     
     def stage2_TrajCallback(self, msg: Pose):
         self.wxref_swing_angle_stage2_limit= msg.orientation.x
-        if self.wxref_swing_angle_stage2_limit > 540:
-            self.wxref_swing_angle_stage2_limit_ad= self.wxref_swing_angle_stage2_limit-360
-        else:
-            if self.wxref_swing_angle_stage2_limit <-180:
-                self.wxref_swing_angle_stage2_limit_ad= self.wxref_swing_angle_stage2_limit+360
-            else:
-                self.wxref_swing_angle_stage2_limit_ad= self.wxref_swing_angle_stage2_limit
-        self.wxref_swing_angle_stage2 =self.wxref_swing_angle_stage2_limit_ad
+        # [批II T1] 单步±360 改为 %360 全归一化(该变量当前无读者, 防御性一致化)
+        self.wxref_swing_angle_stage2_limit_ad = self.normalize_angle(self.wxref_swing_angle_stage2_limit)
+        self.wxref_swing_angle_stage2 = self.wxref_swing_angle_stage2_limit_ad
         # print(f"回调输出2阶段wxref_swing_angle_stage2:{self.wxref_swing_angle_stage2}")
 
     def oriDeviceTrajCallback(self, msg: Pose):
@@ -880,14 +878,10 @@ class ActionFusedNode:
             self.wxref_traj_initialized_ = True
         self.wxref_limit_swing_angle = msg.orientation.x
 
-        if self.wxref_limit_swing_angle > 540:
-            self.wxref_limit_ad_swing_angle= self.wxref_limit_swing_angle-360
-        else:
-            if self.wxref_limit_swing_angle <-180:
-                self.wxref_limit_ad_swing_angle= self.wxref_limit_swing_angle+360
-            else:
-                self.wxref_limit_ad_swing_angle= self.wxref_limit_swing_angle
-        self.wxref_swing_angle =self.wxref_limit_ad_swing_angle
+        # [批II T1] 上游已限定[0,360): 单步±360 改为 %360 全归一化(顺带修 C 缺口[360,540]);
+        # 原始值保留在 wxref_limit_swing_angle 供诊断
+        self.wxref_limit_ad_swing_angle = self.normalize_angle(self.wxref_limit_swing_angle)
+        self.wxref_swing_angle = self.wxref_limit_ad_swing_angle
 
 
         # self.wxref_swing_angle_orig= msg.orientation.x
@@ -947,7 +941,7 @@ class ActionFusedNode:
         self.truck_enu_point = msg
 
     def truck_swive_callback(self, msg: Float32):
-        self.truck_swive_data_angle = msg.data
+        self.truck_swive_data_angle = self.normalize_angle(msg.data)  # [批II T1]
 
     def imuvehicleTopicCallback(self, msg: imu_syd):
         self.vehicle_pitch = msg.pitch
