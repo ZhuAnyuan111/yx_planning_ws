@@ -548,12 +548,11 @@ class ActionFusedNode:
         self.swing_pilot_fused_data_temp2: float = 0.0
         # self.swing_pilot_fused_data_temp_end: float = 0.0
         self.calculate_swing_speed_fast_slow_: float = 0.0
-        self.record_current_angle_swing_: float = 0.0
-        self.High_Slow_Switch_Values: float = 0.0
         self.calculate_swing_speed_fast_slow_4: float = 0.0
+        # [批III A] record_current_angle_swing_4 仅供诊断话题 .y(入口快照), 不参与任何控制计算.
+        # 已删死变量: record_current_angle_swing_(P2快照) / High_Slow_Switch_Values / _4 / _4_5
+        #   —— 批III M1 后快慢判定只用 |e| 与 arc, 这些中点变量全文件只写不读(已逐处核实).
         self.record_current_angle_swing_4: float = 0.0
-        self.High_Slow_Switch_Values_4: float = 0.0
-        self.High_Slow_Switch_Values_4_5: float = 0.0
         # 新增arm_picth变量26.0125        
         self.arm_pitch: float = 0.0
         self.safety_counter = 0
@@ -1301,9 +1300,8 @@ class ActionFusedNode:
 
         # 放200处  calculate_swing_speed_fast_slow_= 0.0; 
         self.calculate_swing_speed_fast_slow_ += 1
-        if self.calculate_swing_speed_fast_slow_ < 2:
-            # [批I S3] 入口快照=amendment(旧语义逐字保留)
-            self.record_current_angle_swing_ = self.amendment_current_angle_swing
+        # [批III A] 原 counter<2 入口快照 record_current_angle_swing_=amendment 已删: 其唯一消费者是
+        #   只写不读的 High_Slow_Switch_Values. counter 自增保留 —— restart 判据(counter<1)仍依赖它.
 
         # [批III M1] 快慢中点统一按"本次转动实际弧长 arc"计, 长边/最短路径同式(原 if/elif/else 三分支合并).
         # 旧最短路径式 record+(ref-record)*frac 混用解缠域(record/amendment)与归一化域(ref):
@@ -1313,7 +1311,7 @@ class ActionFusedNode:
         #   旧中点=+184.59(反方向) → 399帧仅4帧判快, 98.9%帧走慢表, 实机 u=-600 与慢表插值逐位相同(快表应1000).
         # arc 由 helper 在 restart 时确定: 长边=e_raw∓360, 最短路径=e_raw(见 swing_error_by_direction),
         #   故无需新增状态; 长边分支行为与批II T3 逐字一致.
-        self.High_Slow_Switch_Values = self.record_current_angle_swing_ + self.swing_arc_ * SWING_MIDPOINT_FRAC
+        # [批III A] 中点变量 High_Slow_Switch_Values 已删(只写不读), 判定等价式即下式.
         use_fast_swing = abs(self.dif_swing_angleadd) > (1.0 - SWING_MIDPOINT_FRAC) * abs(self.swing_arc_)
         self.swing_pilot_fused_data_temp = swing_pilot_fused_data_temp_high if use_fast_swing else swing_pilot_fused_data_temp_slow
         self.swing_pilot_fused_data_temp2 = (0 - self.swing_pilot_fused_data_temp) if self.dif_swing_angleadd < 0 else self.swing_pilot_fused_data_temp
@@ -2082,7 +2080,7 @@ class ActionFusedNode:
         # 放200处  calculate_swing_speed_fast_slow_= 0.0; 
         self.calculate_swing_speed_fast_slow_4 += 1
         if self.calculate_swing_speed_fast_slow_4 < 2:
-                # [批I S3] 入口快照=amendment(旧语义逐字保留; 兼供诊断话题 .y)
+                # [批III A] 入口快照=amendment: 已不参与控制, 仅保留作诊断话题 .y 的唯一来源(语义不变).
                 self.record_current_angle_swing_4 = self.amendment_current_angle_swing
 
                 # print(f"self.amendment_current_angle_swing:{self.amendment_current_angle_swing}")
@@ -2104,7 +2102,7 @@ class ActionFusedNode:
             # 注: truck_swive 入口已 %360(批II T1), 其自身无缺陷; 问题是与解缠域混用, 故不再参与快慢判定.
             swing_angle_err = abs(self.swing_arc_4)
             swing_angle_percent = interpolate(swing_angle_err, gentle_swing_angle_input, gentle_swing_angle_output)
-            self.High_Slow_Switch_Values_4 = self.record_current_angle_swing_4 + self.swing_arc_4 * swing_angle_percent
+            # [批III A] 中点变量 High_Slow_Switch_Values_4 已删(只写不读), 判定等价式即下式.
             use_fast_4 = abs(dif_swing_angleadd_4) > (1.0 - swing_angle_percent) * abs(self.swing_arc_4)
             swing_pilot_fused_data_temp_4 = swing_pilot_fused_data_temp_high if use_fast_4 else swing_pilot_fused_data_temp_slow
 
@@ -2636,8 +2634,6 @@ class ActionFusedNode:
                 self.record_3_current_angle_swing_end=self.current_angle_swing_   # 5进4 
                 print(f"3jieduan3333333record_2_wxref_swing_angle:{self.digpoint_angle}")
                 print(f"3jiedua33333333record_2_wxref_swing_angle:{self.current_angle_swing_}")
-                self.High_Slow_Switch_Values_4=0
-                self.High_Slow_Switch_Values_4_5=0
                 self.record_4_state=0
                 self.record_5_state=0
                 self.u_swing_fused_ = 0
