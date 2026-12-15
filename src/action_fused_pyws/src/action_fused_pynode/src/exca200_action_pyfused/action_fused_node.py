@@ -1381,7 +1381,17 @@ class ActionFusedNode:
 
         # u_boom_fused_ = boom_pilot_fused_data_temp2 -1000.0;
         self.u_boom_fused_ = boom_pilot_fused_data_temp2 - 1000.0
-        swing_dif_during2state = abs(self.ref_swing_angle - self.amendment_current_angle_swing)  
+        # [批III B1] 回转接近目标的判据改用归一化域最短误差 self.dif_swing_angle(=|dif_swing_angleadd|),
+        # 与斗杆联锁 add_2_2stage_switch_3stage_arm_down_function 同源(那里本来就用 dif_swing_angle).
+        # 旧式 abs(ref_swing_angle - amendment) 混用归一化域 ref 与解缠域 amendment:
+        #   amendment 被守卫移位 ±360 时该差值∈(340,380), 恒 >20 → 整个到位窗口一帧都不触发.
+        #   实机 swing_slow.bag phase2: 旧判据触发 12 帧 / 按最短误差应触发 17 帧 / 漏 5 / 误 0;
+        #   漏的 5 帧全在 ref=29.473 到位时刻(amend=cur+360 → 旧差值≈360).
+        #   注: 该 bag 低估影响 —— 跨零到 267.976 的慢段未进 20° 就被切相位, M1 修好后才真正到位.
+        # 本函数仅在 phase2 分支紧接 SWingfeedforwardpdcontroller 之后调用(已核实唯一调用点),
+        #   故 dif_swing_angle 为同帧新鲜值; 长边锁存期间 |e_long|>20 恒成立 → 不会误触发.
+        # 阈值与 >0 下限逐字保留: 本次只换误差源, 不动判据结构.
+        swing_dif_during2state = self.dif_swing_angle
         if swing_dif_during2state < 20 and swing_dif_during2state > 0:
             self.u_boom_fused_ = -800
 # 铲斗控制
