@@ -165,6 +165,10 @@ SWING_ARC_TOL_DEG = 3.0
 # [批V] 回转方向 flag 去抖: 方向**改变**需连续 N 次同值回调才采纳(首帧立即采纳, 不延迟起始方向).
 #   flag 回调约 10Hz, N=2≈0.2s, 滤单帧误发/毛刺; 恒定 flag 下去抖值==原始值(零行为差异).
 SWING_FLAG_DEBOUNCE_N = 2
+# [批V-限速] 意图反向(趋近段 flag 改变致方向切换)时, 最终 u 每帧最大变化量.
+#   取 400≈正常运行最大单帧Δu(风险探针 R5 实测), 使换向以正常动态速率渐进, 免机械冲击.
+#   仅在 flag_changed 且非 restart 且方向切换时激活; 恒 flag/近目标正常过零永不触发(零回归).
+SWING_REVERSAL_SLEW = 400.0
 
 
 class ExcavatorState(IntEnum):
@@ -238,6 +242,12 @@ class ActionFusedNode:
         # [批V] 上帧去抖后方向 flag(供 flag_changed 检测): None 表尚未收到, 首帧必重判(restart).
         self.swing_dir_flag_prev_ = None
         self.swing_dir_flag_prev_4 = None
+        # [批V-限速] 意图反向输出限速状态(P2 无后缀 / P4 带 _4): 上帧最终 u 与限速激活标志.
+        #   恒 flag 下 slew_active 永假 → u 逐位不变; 仅趋近段 flag 改变致方向切换时渐进.
+        self.swing_u_prev_ = 0.0
+        self.swing_u_prev_4 = 0.0
+        self.swing_slew_active_ = False
+        self.swing_slew_active_4 = False
         # [批III B2] 纯诊断快照(供 /test_fused_controller_joystick_topic 的 .x/.y):
         #   当前阶段的带符号误差与本次转动弧长. P2/P4 各写一行, **不参与任何控制计算**
         #   (P4 的带符号误差原本只是局部变量 dif_swing_angleadd_4, 发布处取不到).
@@ -1306,6 +1316,8 @@ class ActionFusedNode:
         _flag_now = getattr(self, 'swing_flag_debounced_', self.swing_clockwise_switch)
         _flag_changed = (_flag_now != self.swing_dir_flag_prev_)
         self.swing_dir_flag_prev_ = _flag_now
+        # [批V-限速] 捕获调用前方向状态, 供意图反向识别(仅趋近段 flag 改变致方向切换).
+        _old_lock, _old_arc = self.swing_long_lock_, self.swing_arc_
         self.dif_swing_angleadd, self.swing_long_lock_, self.swing_arc_, self.swing_terminal_lock_ = swing_error_by_direction(
             self.ref_swing_angle, self.current_angle_swing_, _flag_now,
             self.wxref_swing_angle, self.swing_arc_, self.swing_long_lock_, _restart,
@@ -1370,6 +1382,21 @@ class ActionFusedNode:
             # [震荡修复-组1 O3] 锁存期间清积分(输出+累加器): 防 |e|<2 残差逐帧绕满, 解锁瞬间±250踢跳
             self.swing_integral_control = 0.0
             self.integral_swing_error = 0.0
+        # [批V-限速] 意图反向输出限速: 仅 flag_changed 且非 restart 且方向切换(long_lock 翻转或 arc 符号翻转)
+        #   才激活; 激活后最终 u 每帧最多变 SWING_REVERSAL_SLEW, 追上目标即解除. 恒 flag 永不激活(零回归).
+        _reversal = (_flag_changed and not _restart
+                     and (self.swing_long_lock_ != _old_lock
+                          or (_old_arc != 0.0 and self.swing_arc_ != 0.0
+                              and (_old_arc < 0.0) != (self.swing_arc_ < 0.0))))
+        if _reversal:
+            self.swing_slew_active_ = True
+        if self.swing_slew_active_:
+            _du = self.u_swing_fused_ - self.swing_u_prev_
+            if abs(_du) > SWING_REVERSAL_SLEW:
+                self.u_swing_fused_ = self.swing_u_prev_ + math.copysign(SWING_REVERSAL_SLEW, _du)
+            else:
+                self.swing_slew_active_ = False
+        self.swing_u_prev_ = self.u_swing_fused_
         # self.u_swing_fused_ = self.swing_pilot_fused_data_temp2
         print(f"u_swing_fused_:{self.u_swing_fused_}")
         
@@ -2056,6 +2083,8 @@ class ActionFusedNode:
         _flag_now4 = getattr(self, 'swing_flag_debounced_', self.swing_clockwise_switch)
         _flag_changed4 = (_flag_now4 != self.swing_dir_flag_prev_4)
         self.swing_dir_flag_prev_4 = _flag_now4
+        # [批V-限速] 捕获调用前方向状态(同 P2).
+        _old_lock4, _old_arc4 = self.swing_long_lock_4, self.swing_arc_4
         dif_swing_angleadd_4, self.swing_long_lock_4, self.swing_arc_4, self.swing_terminal_lock_4 = swing_error_by_direction(
             self.wxref_swing_angle, self.current_angle_swing_, _flag_now4,
             self.wxref_swing_angle, self.swing_arc_4, self.swing_long_lock_4, _restart4,
@@ -2178,6 +2207,20 @@ class ActionFusedNode:
             # [震荡修复-组1 O3] 锁存期间清积分(输出+累加器): 防 |e|<2 残差逐帧绕满, 解锁瞬间±200踢跳
             self.swing_integral_control_4 = 0.0
             self.integral_swing_error = 0.0
+        # [批V-限速] 意图反向输出限速(同 P2, _4 状态): phase5 计数器每帧重置→_restart4 恒真→永不激活.
+        _reversal4 = (_flag_changed4 and not _restart4
+                      and (self.swing_long_lock_4 != _old_lock4
+                           or (_old_arc4 != 0.0 and self.swing_arc_4 != 0.0
+                               and (_old_arc4 < 0.0) != (self.swing_arc_4 < 0.0))))
+        if _reversal4:
+            self.swing_slew_active_4 = True
+        if self.swing_slew_active_4:
+            _du4 = self.u_swing_fused_ - self.swing_u_prev_4
+            if abs(_du4) > SWING_REVERSAL_SLEW:
+                self.u_swing_fused_ = self.swing_u_prev_4 + math.copysign(SWING_REVERSAL_SLEW, _du4)
+            else:
+                self.swing_slew_active_4 = False
+        self.swing_u_prev_4 = self.u_swing_fused_
         # self.u_swing_fused_ = swing_pilot_fused_data_temp_end_4
         print(f"回转输出u_swing_fused_:{self.u_swing_fused_}")  
         self.calculate_arm4_pilot += 1
