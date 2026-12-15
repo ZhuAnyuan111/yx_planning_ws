@@ -70,43 +70,65 @@ def randomnumber():
     return random_num
 
 
-def swing_error_by_direction(ref, cur, flag, ref_raw, arc, long_lock, restart, allow_long=True):
-    """[批II T2] 按上游回转方向意图计算回转误差(本次转动内一次性锁存).
+def swing_error_by_direction(ref, cur, flag, ref_raw, arc, long_lock, restart, terminal_lock, flag_changed, allow_long=True):
+    """[批V] 按上游回转方向意图计算回转误差(趋近段实时跟随 + 进20°一次性锁最短).
     上游 ref 实测可越界(swing_slow.bag: -92.02~389.47), 本节点入口已统一 %360;
-    "目标越界"不作意图证据(批I S1 五键判据已作废),
-    改用上游回转方向 flag 作证据. 语义:
-      同一次转动**开始时**若 |最短路径差|>20° 且上游方向与最短路径相反 → 沿上游方向走长边;
-      回转过程中一旦进入 20° 范围 → 改用最短路径, 且**本次转动内不再回到长边**(一次性锁存).
-    一次性锁存消除了 20° 边界的命令不连续: 长边趋近目标时剩余弧长单调降到 0,
-      进入 20° 的瞬间 e_long == e_short, 输出连续; 锁存后超调由最短路径回收, 不会命令整圈.
+    "目标越界"不作意图证据(批I S1 五键判据已作废), 改用上游回转方向 flag 作证据.
+    [批V 时机优化] 原批II T2 仅在 restart 单帧采样 flag 并不可逆锁存: 首帧丢帧/误发/
+      上一阶段残值会被永久锁成错误长边(实机出现过一次). 改为:
+      趋近段(|e_raw|>20° 且尚未进过终点阈值): **实时跟随上游 flag**. 仅当 flag 发生
+        改变(flag_changed, 去抖后)才重判方向: 与最短相反→长边, 否则最短, 方向改变才重算 arc.
+        **恒定 flag 下不重判**(arc/long_lock 保持) → 与批II T2 逐位一致; 长边 traversal
+        越过对跖点时 e_raw 符号翻转不会误切换(跟随的是 flag 而非 e_raw 符号).
+        首帧 flag 错/丢→后续正确 flag 一到(flag_changed)即自动纠正.
+      终点段: **首次** |e_raw|<=20° 置 terminal_lock=True, 一律最短, 且本次转动内
+        即使超调把 |e_raw| 推回 >20° 也**绝不回长边**(保住 T2 抗超调整圈).
+      新转动(restart): terminal_lock 重置 False, 重新允许实时跟随.
     参数:
       ref       本帧实际参考(P2 为 wxref+randomnumber() 抖动后, P4 为 wxref)
       cur       当前回转角(入口已 %360 归一化)
-      flag      上游回转方向: True=顺时针=角度减小
+      flag      上游回转方向(去抖后): True=顺时针=角度减小
       ref_raw   未加抖动的原始参考, **所有阈值判定专用**(起始 20° 与锁存解除 20° 同源;
                 防 ±1.5 抖动把边界推来推去 —— 批I R1 教训 + 批II R1 探针实测)
-      arc       本次转动带符号总弧长(起始/重判时确定, 之后不变), 供长边剩余弧长与快慢中点使用
+      arc       本次转动带符号总弧长(restart/方向改变时确定, 恒定 flag 趋近段不变),
+                供长边剩余弧长与快慢中点使用
       long_lock 是否处于长边模式(控制器持有的状态)
       restart   本次转动重新开始: 阶段首帧(计数器<1) 或 上游目标跳变>SWING_RETARGET_DEG
+      terminal_lock 是否已进过终点阈值(控制器持有): True→本次转动锁死最短, restart 重置
+      flag_changed 本帧去抖后 flag 相对上帧是否改变(控制器维护 prev_flag): 趋近段重判触发
       allow_long False 用于 phase5(保持/卸载段): 计数器每帧重置会使锁存失效, 故一律最短路径
-    返回 (e, long_lock, arc). 非有限值一律回退最短路径(normalize_angle 对 inf/nan 原样透传至此).
-    起始判定与重判时机由控制器给出 restart, 几何与锁存推进集中于本函数(单一来源, P2/P4 不重复)."""
+    返回 (e, long_lock, arc, terminal_lock). 非有限值一律回退最短路径.
+    几何与锁存推进集中于本函数(单一来源, P2/P4 不重复)."""
     e_short = angle_diff2normal_area((ref % 360) - (cur % 360))
     if not (math.isfinite(ref) and math.isfinite(cur) and math.isfinite(ref_raw)):
-        return e_short, False, e_short
+        return e_short, False, e_short, False
     if not allow_long:
-        return e_short, False, e_short
-    # [批II R1] 阈值判定一律用无抖动误差: 若锁存解除用含抖动的 e_short,
-    # 则 |e0|∈(20,21.5] 的起始帧会被抖动立即抹除长边(实测 35 组中 4 组), 与起始判定不同源
+        return e_short, False, e_short, False
+    # [批II R1] 阈值判定一律用无抖动误差: 防 ±1.5 抖动把 20° 边界推来推去
     e_raw = angle_diff2normal_area((ref_raw % 360) - (cur % 360))
     if restart:
-        # 起始判定: 上游方向与最短路径相反才走长边
-        if abs(e_raw) > SWING_SHORT_LOCK_DEG and ((e_raw < 0) != bool(flag)):
+        # 新转动: 重置终点锁; 起始方向按实时 flag 判定(与最短相反且|e|>20°→长边)
+        terminal_lock = False
+        want_long = abs(e_raw) > SWING_SHORT_LOCK_DEG and ((e_raw < 0) != bool(flag))
+        if want_long:
             arc = e_raw - 360.0 if e_raw > 0.0 else e_raw + 360.0
-            long_lock = True
         else:
             arc = e_raw
-            long_lock = False
+        long_lock = want_long
+    # 首次进入20°(无抖动判定)→一次性锁最短, 本次转动内不回长边(抗超调整圈)
+    if abs(e_raw) <= SWING_SHORT_LOCK_DEG:
+        terminal_lock = True
+    if terminal_lock:
+        return e_short, False, arc, True
+    # 趋近段(|e_raw|>20°): 仅当上游 flag 改变才重判方向(恒定 flag→保持 arc/long_lock, 与 T2 一致)
+    if flag_changed:
+        want_long = (e_raw < 0) != bool(flag)
+        if want_long != long_lock:
+            if want_long:
+                arc = e_raw - 360.0 if e_raw > 0.0 else e_raw + 360.0
+            else:
+                arc = e_raw
+            long_lock = want_long
     if long_lock:
         # 沿 arc 方向展开剩余弧长: 趋近目标时 e_short 与 arc 同号 → e_long == e_short(切换点连续)
         e_long = e_short
@@ -114,13 +136,12 @@ def swing_error_by_direction(ref, cur, flag, ref_raw, arc, long_lock, restart, a
             e_long = e_short - 360.0
         elif arc > 0.0 and e_short < 0.0:
             e_long = e_short + 360.0
-        # 进入20°(无抖动判定)→一次性切最短; |e_long|>|arc|+容差 为粗大跳变兜底(单帧物理位移约4°, 正常不触发);
+        # |e_long|>|arc|+容差 为粗大跳变兜底(单帧物理位移约4°, 正常不触发);
         # 容差取 2×抖动幅值, 且 restart 帧不判(该帧 |e_long|≈|arc|, 抖动会误取消长边)
-        if abs(e_raw) <= SWING_SHORT_LOCK_DEG or (
-                not restart and abs(e_long) > abs(arc) + SWING_ARC_TOL_DEG):
-            return e_short, False, arc
-        return e_long, True, arc
-    return e_short, False, arc
+        if not restart and abs(e_long) > abs(arc) + SWING_ARC_TOL_DEG:
+            return e_short, False, arc, terminal_lock
+        return e_long, True, arc, terminal_lock
+    return e_short, False, arc, terminal_lock
 
 
 # [批III B2] 解缠角 amendment 已整体退场: 原 swing_amendment_equiv(旧内联守卫 15 If/14 赋值
@@ -141,6 +162,9 @@ SWING_SHORT_LOCK_DEG = 20.0
 SWING_RETARGET_DEG = 10.0
 # [批II T2] 长边粗大跳变兜底容差 = 2× randomnumber() 抖动幅值(±1.5)
 SWING_ARC_TOL_DEG = 3.0
+# [批V] 回转方向 flag 去抖: 方向**改变**需连续 N 次同值回调才采纳(首帧立即采纳, 不延迟起始方向).
+#   flag 回调约 10Hz, N=2≈0.2s, 滤单帧误发/毛刺; 恒定 flag 下去抖值==原始值(零行为差异).
+SWING_FLAG_DEBOUNCE_N = 2
 
 
 class ExcavatorState(IntEnum):
@@ -207,6 +231,13 @@ class ActionFusedNode:
         self.swing_long_lock_4 = False
         self.swing_arc_4: float = 0.0
         self.swing_ref_prev_4: float = 0.0
+        # [批V] 终点锁存状态(P2 无后缀 / P4 带 _4): 首次进20°置True→本次转动锁死最短,
+        #   超调回>20°也不回长边; restart(阶段首帧/retarget)重置False. 阶段首帧必重判→不跨阶段泄漏.
+        self.swing_terminal_lock_ = False
+        self.swing_terminal_lock_4 = False
+        # [批V] 上帧去抖后方向 flag(供 flag_changed 检测): None 表尚未收到, 首帧必重判(restart).
+        self.swing_dir_flag_prev_ = None
+        self.swing_dir_flag_prev_4 = None
         # [批III B2] 纯诊断快照(供 /test_fused_controller_joystick_topic 的 .x/.y):
         #   当前阶段的带符号误差与本次转动弧长. P2/P4 各写一行, **不参与任何控制计算**
         #   (P4 的带符号误差原本只是局部变量 dif_swing_angleadd_4, 发布处取不到).
@@ -824,7 +855,27 @@ class ActionFusedNode:
     def Mpc_Switch2TopicCallback(self, msg: Bool):
         self.mpc_switch2_ = msg.data
     def swing_clockwise_flag_TopicCallback(self, msg: Bool):
-        self.swing_clockwise_switch = msg.data
+        raw = bool(msg.data)
+        self.swing_clockwise_switch = raw
+        # [批V] 方向去抖: 首帧立即采纳(不延迟起始方向); 之后方向**改变**需连续
+        #   SWING_FLAG_DEBOUNCE_N 次同值回调才采纳, 滤单帧误发/毛刺.
+        #   去抖值懒初始化(不入 __init__): 控制器以 getattr 回退 raw, 离线测试恒 flag 零差异.
+        if not hasattr(self, 'swing_flag_debounced_'):
+            self.swing_flag_debounced_ = raw
+            self.swing_flag_cand_ = raw
+            self.swing_flag_cand_n_ = 0
+        elif raw == self.swing_flag_debounced_:
+            self.swing_flag_cand_ = raw
+            self.swing_flag_cand_n_ = 0
+        else:
+            if raw == self.swing_flag_cand_:
+                self.swing_flag_cand_n_ += 1
+            else:
+                self.swing_flag_cand_ = raw
+                self.swing_flag_cand_n_ = 1
+            if self.swing_flag_cand_n_ >= SWING_FLAG_DEBOUNCE_N:
+                self.swing_flag_debounced_ = raw
+                self.swing_flag_cand_n_ = 0
         # printf("self.swing_clockwise_switch:\n",self.swing_clockwise_switch)
 
     # def Ref_angleTopicCallback(self, msg: Pose):
@@ -1252,9 +1303,13 @@ class ActionFusedNode:
         _restart = (self.calculate_swing_speed_fast_slow_ < 1
                     or abs(angle_diff2normal_area(self.wxref_swing_angle - self.swing_ref_prev_))
                     > SWING_RETARGET_DEG)
-        self.dif_swing_angleadd, self.swing_long_lock_, self.swing_arc_ = swing_error_by_direction(
-            self.ref_swing_angle, self.current_angle_swing_, self.swing_clockwise_switch,
-            self.wxref_swing_angle, self.swing_arc_, self.swing_long_lock_, _restart)
+        _flag_now = getattr(self, 'swing_flag_debounced_', self.swing_clockwise_switch)
+        _flag_changed = (_flag_now != self.swing_dir_flag_prev_)
+        self.swing_dir_flag_prev_ = _flag_now
+        self.dif_swing_angleadd, self.swing_long_lock_, self.swing_arc_, self.swing_terminal_lock_ = swing_error_by_direction(
+            self.ref_swing_angle, self.current_angle_swing_, _flag_now,
+            self.wxref_swing_angle, self.swing_arc_, self.swing_long_lock_, _restart,
+            self.swing_terminal_lock_, _flag_changed)
         self.swing_ref_prev_ = self.wxref_swing_angle
         # [批III B2] 纯诊断快照: 本阶段带符号误差与本次弧长(不参与控制)
         self.swing_err_signed_diag, self.swing_arc_diag = self.dif_swing_angleadd, self.swing_arc_
@@ -1998,10 +2053,13 @@ class ActionFusedNode:
         _restart4 = (self.calculate_swing_speed_fast_slow_4 < 1
                      or abs(angle_diff2normal_area(self.wxref_swing_angle - self.swing_ref_prev_4))
                      > SWING_RETARGET_DEG)
-        dif_swing_angleadd_4, self.swing_long_lock_4, self.swing_arc_4 = swing_error_by_direction(
-            self.wxref_swing_angle, self.current_angle_swing_, self.swing_clockwise_switch,
+        _flag_now4 = getattr(self, 'swing_flag_debounced_', self.swing_clockwise_switch)
+        _flag_changed4 = (_flag_now4 != self.swing_dir_flag_prev_4)
+        self.swing_dir_flag_prev_4 = _flag_now4
+        dif_swing_angleadd_4, self.swing_long_lock_4, self.swing_arc_4, self.swing_terminal_lock_4 = swing_error_by_direction(
+            self.wxref_swing_angle, self.current_angle_swing_, _flag_now4,
             self.wxref_swing_angle, self.swing_arc_4, self.swing_long_lock_4, _restart4,
-            self.seqactionmode != 5)
+            self.swing_terminal_lock_4, _flag_changed4, self.seqactionmode != 5)
         self.swing_ref_prev_4 = self.wxref_swing_angle
         # [批III B2] 纯诊断快照: 本阶段带符号误差与本次弧长(不参与控制)
         self.swing_err_signed_diag, self.swing_arc_diag = dif_swing_angleadd_4, self.swing_arc_4
