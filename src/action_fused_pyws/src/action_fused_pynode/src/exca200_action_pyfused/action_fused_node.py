@@ -1483,9 +1483,15 @@ class ActionFusedNode:
         else:
             # 累加积分项，并进行限幅
             self.integral_swing_error += dif_anglepid
-            
-            
-        
+            # [问题1修复] 抗积分饱和(anti-windup): 累加器钳到输出限幅对应的误差界.
+            #   原累加器无界: 巡航末尾|e|<15窗口绕大后输出顶在限幅, 误差反号需~1.5s才退绕
+            #   (实机 swing_b3_1215 bag 去程超调3.5~3.8° + 1.5~2.1s无效滞留 + 退绕瞬间±400踢跳,
+            #    重建积分与实测.w逐位吻合). 钳位只去掉隐藏超额, 稳态输出上限不变,
+            #   误差反号后累加器从边界立即退绕(P4约0.16s反向). P4界=±200/15≈±13.33, P2界=±250/6≈±41.67.
+            if k_i_bucket != 0:
+                _acc_lo = min_integral / k_i_bucket
+                _acc_hi = max_integral / k_i_bucket
+                self.integral_swing_error = max(_acc_lo, min(_acc_hi, self.integral_swing_error))
         # 计算积分控制项wewqeqqqqqss
         integral_control = k_i_bucket * self.integral_swing_error
         integral_control_limt = max(min_integral, min(max_integral, integral_control))
