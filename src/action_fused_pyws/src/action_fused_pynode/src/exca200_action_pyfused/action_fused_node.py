@@ -123,46 +123,17 @@ def swing_error_by_direction(ref, cur, flag, ref_raw, arc, long_lock, restart, a
     return e_short, False, arc
 
 
-def swing_amendment_equiv(cur, ref_end, rec_start_end, flag):
-    """[批I S3] 旧内联守卫的早退式纯函数等价复刻(逐分支同值):
-    旧守卫实测(AST): 15 个 If 节点 / 14 条 amendment 赋值 / 最大 4 层嵌套 / 13(P2)~14(P4) 条 print,
-      内联于控制器使 P2/P4 整函数最大 if 嵌套达 5 层; 本函数把它移出为无副作用纯函数
-      (10 个 return 早退, 无 else 链/无 print/不写任何 self 属性), 控制器侧降为 1 行调用,
-      P2/P4 整函数最大 if 嵌套 5→2. 注: 本函数内部仍为 4 层 if(与旧守卫同构), 非"扁平".
-    归一化意图=把 cur 放入 ref 所在圈的对应分段. 与旧版的行为差仅在旧版"并列 if 无 else"的边界缝隙:
-      flag=True 且 ref_end>225 且 rec_start_end∈(0,180): cur==0 / cur==180
-      flag=False 且 ref_end<135 且 rec_start_end∈(180,360): cur==180 / cur==360
-    旧版这些点两个 if 均不命中→amendment 保持上一帧残值(漏赋值缺陷); 新版恒赋值 cur(修复).
-    其余所有点逐位同值. [批II T1] 入口已统一 %360, 故 ref_end 实际已∈[0,360)(C 缺口在入口修掉)."""
-    if flag:
-        if ref_end < 135:
-            return cur - 360 if (cur > 180 and cur < 360) else cur
-        if ref_end > 225:
-            if rec_start_end < 180 and rec_start_end > 0:
-                if cur > 0 and cur < 180:
-                    return cur + 360
-                return cur
-            return cur
-        return cur - 360 if (cur > 270 and cur < 360) else cur
-    if ref_end < 135:
-        if rec_start_end > 180 and rec_start_end < 360:
-            if cur > 180 and cur < 360:
-                return cur - 360
-            return cur
-        return cur
-    if ref_end > 225:
-        return cur + 360 if (cur > 0 and cur < 180) else cur
-    return cur + 360 if (cur > 0 and cur < 90) else cur
+# [批III B2] 解缠角 amendment 已整体退场: 原 swing_amendment_equiv(旧内联守卫 15 If/14 赋值
+#   的等价复刻, 30 行)与 swing_ref_end_norm(单步±360)一并删除. 退场依据(逐处核实):
+#   批III M1 把快慢判定改为 |e|>(1-frac)*|arc| → amendment 退出回转控制;
+#   批III B1 把 phase2 动臂联锁改为 dif_swing_angle → amendment 失去最后一个功能消费者;
+#   剩余引用仅诊断话题与 print, 已改指向"当前阶段带符号误差/本次弧长".
+# 角度域现由入口统一 %360 + angle_diff2normal_area 最短路径 + swing_error_by_direction
+#   的长边展开三者承担, 不再需要"把 cur 放进 ref 所在圈"的解缠表示.
 
-
-def swing_ref_end_norm(rec_wxref):
-    """[批I S3] 旧版单步±360 归一化逐字复刻.
-    [批II T1] 本节点入口已统一 %360, 本函数在实际输入域[0,360)上为恒等映射, 保留作防御与行为保真."""
-    return rec_wxref - 360 if rec_wxref > 360 else (rec_wxref + 360 if rec_wxref < 0 else rec_wxref)
-
-
-# [批I S2] 快慢切换保留旧版 65% 中点公式(最短路径模式行为保真), 仅把 amendment 的内联嵌套守卫(15 If/14 赋值)换为纯函数等价复刻;
-# |e| 域固定/动态阈值扫参均证伪(超调+5.6°或到位+4s: 旧版小超调部分来自守卫归一化的等效早切慢表), 故不动判据域
+# [批III M1] 快慢切换中点系数: High = snap + frac*arc, use_fast = |e| > (1-frac)*|arc|.
+# |e| 域固定/动态阈值扫参均证伪(超调+5.6°或到位+4s), 故判据域仍用 |e| 不动.
+#   (注: 该扫参是在批I 旧中点式下做的, M1 后中点式已改, 结论仅作历史参考)
 SWING_MIDPOINT_FRAC = 0.65
 # [批II T2] 进入该范围即一次性锁存切最短路径(本次转动内不再回长边)
 SWING_SHORT_LOCK_DEG = 20.0
@@ -226,7 +197,7 @@ class ActionFusedNode:
         self.record_2_wxref_swing_angle: float = 0.0
         self.record_2_current_angle_swing_end: float = 0.0
         self.record_4_current_angle_swing_end: float = 0.0
-        self.amendment_current_angle_swing: float = 0.0
+        # [批III B2] amendment_current_angle_swing 已删(解缠角整体退场, 见模块级说明)
         self.record_4_wxref_swing_angle_end: float = 0.0
         # [批II T2] 方向意图锁存状态(P2 无后缀 / P4 带 _4): 长边模式、本次转动总弧长、目标快照
         # 阶段首帧(计数器<1)必重判 → 锁存不会跨阶段泄漏, 故无需在 run() 各重置点额外清零
@@ -236,6 +207,11 @@ class ActionFusedNode:
         self.swing_long_lock_4 = False
         self.swing_arc_4: float = 0.0
         self.swing_ref_prev_4: float = 0.0
+        # [批III B2] 纯诊断快照(供 /test_fused_controller_joystick_topic 的 .x/.y):
+        #   当前阶段的带符号误差与本次转动弧长. P2/P4 各写一行, **不参与任何控制计算**
+        #   (P4 的带符号误差原本只是局部变量 dif_swing_angleadd_4, 发布处取不到).
+        self.swing_err_signed_diag: float = 0.0
+        self.swing_arc_diag: float = 0.0
 
         self.record_3_wxref_swing_angle: float = 0.0
         self.record_3_current_angle_swing_end: float = 0.0
@@ -549,10 +525,10 @@ class ActionFusedNode:
         # self.swing_pilot_fused_data_temp_end: float = 0.0
         self.calculate_swing_speed_fast_slow_: float = 0.0
         self.calculate_swing_speed_fast_slow_4: float = 0.0
-        # [批III A] record_current_angle_swing_4 仅供诊断话题 .y(入口快照), 不参与任何控制计算.
-        # 已删死变量: record_current_angle_swing_(P2快照) / High_Slow_Switch_Values / _4 / _4_5
+        # [批III A] 已删死变量: record_current_angle_swing_(P2快照) / High_Slow_Switch_Values / _4 / _4_5
         #   —— 批III M1 后快慢判定只用 |e| 与 arc, 这些中点变量全文件只写不读(已逐处核实).
-        self.record_current_angle_swing_4: float = 0.0
+        # [批III B2] record_current_angle_swing_4(P4 入口 amendment 快照)亦已删:
+        #   诊断 .y 改指向 swing_arc_diag(本次转动弧长), 不再需要该快照.
         # 新增arm_picth变量26.0125        
         self.arm_pitch: float = 0.0
         self.safety_counter = 0
@@ -1237,10 +1213,8 @@ class ActionFusedNode:
  
         # ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++#
 
-        # [批I S3] 废内联嵌套守卫(15 If/14 赋值/13 print): amendment = 纯函数等价复刻(键 record_4, 保留诊断 .x 语义)
-        self.amendment_current_angle_swing = swing_amendment_equiv(
-            self.current_angle_swing_, swing_ref_end_norm(self.record_4_wxref_swing_angle),
-            self.record_4_current_angle_swing_end, self.swing_clockwise_switch)
+        # [批III B2] 原 amendment 解缠计算已删(键 record_4_wxref/record_4_current_angle_swing_end):
+        #   M1 后不参与快慢判定, B1 后不参与动臂联锁, 已无任何功能消费者.
         self.calculate_arm_pilot += 1
         self.calculate_boom3_pilot += 1
 
@@ -1282,9 +1256,10 @@ class ActionFusedNode:
             self.ref_swing_angle, self.current_angle_swing_, self.swing_clockwise_switch,
             self.wxref_swing_angle, self.swing_arc_, self.swing_long_lock_, _restart)
         self.swing_ref_prev_ = self.wxref_swing_angle
+        # [批III B2] 纯诊断快照: 本阶段带符号误差与本次弧长(不参与控制)
+        self.swing_err_signed_diag, self.swing_arc_diag = self.dif_swing_angleadd, self.swing_arc_
         print(f"00000000000000000dif_swing_angleadd:{self.dif_swing_angleadd}")
         print(f"00000000000000000ref_swing_angle:{self.ref_swing_angle}")
-        print(f"00000000000000000amendment_current_angle_swing:{self.amendment_current_angle_swing}")
         
 
         self.dif_swing_angle = abs(self.dif_swing_angleadd)
@@ -2004,10 +1979,7 @@ class ActionFusedNode:
         #         self.record_2_wxref_swing_angle= self.record_3_wxref_swing_angle
         #         self.record_2_current_angle_swing_end=self.record_3_current_angle_swing_end
 
-        # [批I S3] 废内联嵌套守卫(15 If/14 赋值/14 print): amendment = 纯函数等价复刻(键 record_2, 保留诊断 .x 语义)
-        self.amendment_current_angle_swing = swing_amendment_equiv(
-            self.current_angle_swing_, swing_ref_end_norm(self.record_2_wxref_swing_angle),
-            self.record_2_current_angle_swing_end, self.swing_clockwise_switch)
+        # [批III B2] 原 amendment 解缠计算已删(键 record_2_wxref/record_2_current_angle_swing_end)
 
         real_swing_angle_velocity_input = [-40, -40, -32, -18, -9, -2, 0, 2, 9, 18, 32, 40, 40]  # -左 +右dps = °/s 范围  -327dps 至 +327dps
         real_swing_angle_velocity_output = [15, 15, 15, 10, 5, 2, 0, 2, 5, 10, 15, 15, 15]  # jisuancuowu 
@@ -2025,16 +1997,16 @@ class ActionFusedNode:
             self.wxref_swing_angle, self.swing_arc_4, self.swing_long_lock_4, _restart4,
             self.seqactionmode != 5)
         self.swing_ref_prev_4 = self.wxref_swing_angle
+        # [批III B2] 纯诊断快照: 本阶段带符号误差与本次弧长(不参与控制)
+        self.swing_err_signed_diag, self.swing_arc_diag = dif_swing_angleadd_4, self.swing_arc_4
 
         dif_swing_angle_4 = abs(dif_swing_angleadd_4)
         print(f"4阶段-------------wxref_swing_angle:{self.wxref_swing_angle}")
-        print(f"4阶段-------------amendment_current_angle_swing:{self.amendment_current_angle_swing}")
         print(f"4阶段-------------dif_swing_angleadd_4:{dif_swing_angleadd_4}")
         
 
 
         # print(f"777777777777777wxref_swing_angle:{self.wxref_swing_angle}")
-        # print(f"77777777777777777777amendment_current_angle_swing:{self.amendment_current_angle_swing}")
         # print(f"current_angle_arm_:{self.current_angle_arm_}")
         # print(f"current_angle_bucket_:{self.current_angle_bucket_}")
         # print(f"current_angle_swing_:{self.current_angle_swing_}")
@@ -2089,11 +2061,8 @@ class ActionFusedNode:
 
         # 放200处  calculate_swing_speed_fast_slow_= 0.0; 
         self.calculate_swing_speed_fast_slow_4 += 1
-        if self.calculate_swing_speed_fast_slow_4 < 2:
-                # [批III A] 入口快照=amendment: 已不参与控制, 仅保留作诊断话题 .y 的唯一来源(语义不变).
-                self.record_current_angle_swing_4 = self.amendment_current_angle_swing
-
-                # print(f"self.amendment_current_angle_swing:{self.amendment_current_angle_swing}")
+        # [批III B2] 原 counter<2 入口快照 record_current_angle_swing_4=amendment 已删.
+        #   counter 自增保留 —— restart 判据(counter<1)仍依赖它.
 
         # print(f"swing_angle_percent:{swing_angle_percent}")
         if self.seqactionmode == 5:
@@ -2601,7 +2570,6 @@ class ActionFusedNode:
                 self.swing_integral_control_4= 0.0
                 self.record_5_state=0
                 print(f"2222wxref_swing_angle:{self.wxref_swing_angle}")
-                print(f"2222amendment_current_angle_swing:{self.amendment_current_angle_swing}")
                 
             elif self.seqactionmode == 3:
 
@@ -2822,9 +2790,11 @@ class ActionFusedNode:
         self.u_fused_pub_.publish(u_fused_msg)
         # test_topic
         test_u_fused_msg = Quaternion()
-        test_u_fused_msg.x = self.amendment_current_angle_swing
-        # test_u_fused_msg.x = self.record_4_wxref_swing_angle_end
-        test_u_fused_msg.y = self.record_current_angle_swing_4 
+        # [批III B2] 诊断语义变更(对外接口, 已确认): 原 .x=解缠角 amendment / .y=P4 amendment 快照
+        #   改为当前阶段的"带符号误差 e_dir"与"本次转动弧长 arc" —— M1 后这两个量才真正决定
+        #   快慢表与方向, 排查价值高于已退场的解缠角. 老 bag 的 .x/.y 仍是旧语义, 回放脚本需区分.
+        test_u_fused_msg.x = self.swing_err_signed_diag
+        test_u_fused_msg.y = self.swing_arc_diag
         test_u_fused_msg.z = self.record_4_wxref_swing_angle
         test_u_fused_msg.w = self.swing_integral_control_4     
         self.test_u_fused_pub_.publish(test_u_fused_msg)
