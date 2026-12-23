@@ -6,20 +6,20 @@
 # ---- kinematics 运动学参数（由 KinematicsSolver 从 pnh/kinematics/... 加载）----
 kinematics:
   # 连杆长度 (m)
-  boom_length: 6.987
-  arm_length: 2.797
-  bucket_tooth_length: 2.359
+  boom_length: 7.404
+  arm_length: 2.613
+  bucket_tooth_length: 2.194
   # 动臂销轴相对回转中心的偏置 (m)
   boom_pivot_x: 0.09
   boom_pivot_y: 0.03
   boom_pivot_z: 0.0
   # 关节限位 (deg)
-  boom_joint_lower: -25.0
+  boom_joint_lower: -20.0
   boom_joint_upper:  55.0
-  arm_joint_lower:  -150.0
+  arm_joint_lower:  -130.0
   arm_joint_upper:     -30.0
-  bucket_joint_lower: -135.0
-  bucket_joint_upper:   30.0
+  bucket_joint_lower: -150.0
+  bucket_joint_upper:   20.0
 
 # ---- 可行性检查 ----
 feasibility:
@@ -33,7 +33,7 @@ feasibility:
   bucket_attitude_sweep_deg: [-45.0, -60.0, -75.0, -90.0]
   # ---- P0: 姿态角全部失败后，固定铲斗关节角兜底（对齐 MATLAB UP.m jointbucket）----
   enable_joint_angle_fallback: true
-  fallback_bucket_angle_deg: 30.0   # 兜底固定铲斗关节角 (deg)
+  fallback_bucket_angle_deg: 15.0   # 兜底固定铲斗关节角 (deg)
 
 # ---- 关键航路点生成（简化 4 航路点：WP1, WP4, WP5, WP6）----
 waypoint:
@@ -48,7 +48,7 @@ waypoint:
   truck_height_offset: 0.5
 
   # WP4 IK 求解的铲斗关节角（deg），bucket_len=0 时不影响 swing/boom/arm
-  wp4_bucket_angle_deg: 25.0
+  wp4_bucket_angle_deg: 0.0
 
   # WP5 arm 混合系数（WP5.boom 恒取 WP4.boom，Seg1 boom 保持不下降）
   p5_arm_cof: 0.5
@@ -62,8 +62,8 @@ waypoint:
   unload_bucket_vel_dps:  50.0   # Seg2 bucket 速率
 
   # 铲斗关节限位 (deg)
-  bucket_limit_lower_deg: -170.0
-  bucket_limit_upper_deg:   30.0
+  bucket_limit_lower_deg: -150.0
+  bucket_limit_upper_deg:   20.0
 
   # ---- WP4 入厢点（回转圆策略，照 MATLAB calc_entry_point_circle_strategy）----
   truck_box_length: 5.0        # 卡车厢长 L (m)
@@ -225,7 +225,7 @@ online_plan:
   # swing 对正阈值(deg)：厢宽 2.6m、回转半径 ~8m → 8° ≈ 1.1m 横向偏移，在厢体范围内
   bucket_open_swing_thr_deg: 10.0
   # 开斗限速(deg/s)：总行程 ~109°（-119° → -10°），25 deg/s 约 4.4s 开完
-  bucket_open_dps: 25.0
+  bucket_open_dps: 40.0
 
   # ---- 动态卸载点选取 ----
   # 是否启用动态卸载点选取：true 时由「卡车中心 + 航向 + 外伸距离」生成候选点按斗数选取；
@@ -235,7 +235,7 @@ online_plan:
   # 候选点数量：中心沿航向外伸展开，由远及近排列
   unload_candidates_count: 21
   # 中心沿航向外伸距离 (m)：候选跨度，自动 clamp 到 truck_box_length/2 - inset
-  unload_extension_m: 2.2
+  unload_extension_m: 1.5
   # 纵向内缩裕量 (m)：防候选出框（extension ≤ L/2 - inset）
   unload_extension_inset_m: 0.3
   # 远端密集指数：s_i = extension·(1-(i/(n-1))^exp)；1=线性等间距，>1 远端密集

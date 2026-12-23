@@ -2,9 +2,9 @@
 % 验证 unload_point_far / unload_point_near 的 IK 可达性
 
 % ---- 挖掘机参数（来自 dump_trajectory.yaml）----
-length_boom   = 6.987;
-length_arm    = 2.797;
-length_bucket = 2.359;
+length_boom   = 7.404;
+length_arm    = 2.613;
+length_bucket = 2.194;
 bias_x        = 0.09;
 bias_y        = 0.03;
 bias_z        = 0.0;

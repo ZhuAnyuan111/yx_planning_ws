@@ -21,9 +21,9 @@ namespace {
 /// 构造标准测试用 solver（与 yaml 配置一致的机构参数）
 kinematics::KinematicsSolver MakeSolver() {
   kinematics::LinkGeometry geom;
-  geom.boom_length = 6.987;
-  geom.arm_length = 2.797;
-  geom.bucket_tooth_length = 2.359;
+  geom.boom_length = 7.404;
+  geom.arm_length = 2.613;
+  geom.bucket_tooth_length = 2.194;
   geom.boom_pivot_x = 0.09;
   geom.boom_pivot_y = 0.03;
   geom.boom_pivot_z = 0.0;
