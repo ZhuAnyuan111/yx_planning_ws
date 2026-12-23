@@ -71,25 +71,25 @@ def randomnumber():
 
 
 def swing_error_by_direction(ref, cur, flag, ref_raw, arc, long_lock, restart, terminal_lock, flag_changed, allow_long=True):
-    """[批V] 按上游回转方向意图计算回转误差(趋近段实时跟随 + 进20°一次性锁最短).
+    """按上游回转方向意图计算回转误差(趋近段实时跟随 + 进20°一次性锁最短).
     上游 ref 实测可越界(swing_slow.bag: -92.02~389.47), 本节点入口已统一 %360;
-    "目标越界"不作意图证据(批I S1 五键判据已作废), 改用上游回转方向 flag 作证据.
-    [批V 时机优化] 原批II T2 仅在 restart 单帧采样 flag 并不可逆锁存: 首帧丢帧/误发/
-      上一阶段残值会被永久锁成错误长边(实机出现过一次). 改为:
+    "目标越界"不作意图证据, 改用上游回转方向 flag 作证据.
+    若仅在单帧采样 flag 并不可逆锁存, 首帧丢帧/误发/上一阶段残值
+      会被永久锁成错误长边(实机出现过一次), 故:
       趋近段(|e_raw|>20° 且尚未进过终点阈值): **实时跟随上游 flag**. 仅当 flag 发生
         改变(flag_changed, 去抖后)才重判方向: 与最短相反→长边, 否则最短, 方向改变才重算 arc.
-        **恒定 flag 下不重判**(arc/long_lock 保持) → 与批II T2 逐位一致; 长边 traversal
+        **恒定 flag 下不重判**(arc/long_lock 保持); 长边 traversal
         越过对跖点时 e_raw 符号翻转不会误切换(跟随的是 flag 而非 e_raw 符号).
         首帧 flag 错/丢→后续正确 flag 一到(flag_changed)即自动纠正.
       终点段: **首次** |e_raw|<=20° 置 terminal_lock=True, 一律最短, 且本次转动内
-        即使超调把 |e_raw| 推回 >20° 也**绝不回长边**(保住 T2 抗超调整圈).
+        即使超调把 |e_raw| 推回 >20° 也**绝不回长边**(抗超调整圈).
       新转动(restart): terminal_lock 重置 False, 重新允许实时跟随.
     参数:
       ref       本帧实际参考(P2 为 wxref+randomnumber() 抖动后, P4 为 wxref)
       cur       当前回转角(入口已 %360 归一化)
       flag      上游回转方向(去抖后): True=顺时针=角度减小
       ref_raw   未加抖动的原始参考, **所有阈值判定专用**(起始 20° 与锁存解除 20° 同源;
-                防 ±1.5 抖动把边界推来推去 —— 批I R1 教训 + 批II R1 探针实测)
+                防 ±1.5 抖动把边界推来推去)
       arc       本次转动带符号总弧长(restart/方向改变时确定, 恒定 flag 趋近段不变),
                 供长边剩余弧长与快慢中点使用
       long_lock 是否处于长边模式(控制器持有的状态)
@@ -104,7 +104,7 @@ def swing_error_by_direction(ref, cur, flag, ref_raw, arc, long_lock, restart, t
         return e_short, False, e_short, False
     if not allow_long:
         return e_short, False, e_short, False
-    # [批II R1] 阈值判定一律用无抖动误差: 防 ±1.5 抖动把 20° 边界推来推去
+    # 阈值判定一律用无抖动误差: 防 ±1.5 抖动把 20° 边界推来推去
     e_raw = angle_diff2normal_area((ref_raw % 360) - (cur % 360))
     if restart:
         # 新转动: 重置终点锁; 起始方向按实时 flag 判定(与最短相反且|e|>20°→长边)
@@ -225,9 +225,8 @@ class ActionFusedNode:
         self.record_2_wxref_swing_angle: float = 0.0
         self.record_2_current_angle_swing_end: float = 0.0
         self.record_4_current_angle_swing_end: float = 0.0
-        # [批III B2] amendment_current_angle_swing 已删(解缠角整体退场, 见模块级说明)
         self.record_4_wxref_swing_angle_end: float = 0.0
-        # [批II T2] 方向意图锁存状态(P2 无后缀 / P4 带 _4): 长边模式、本次转动总弧长、目标快照
+        # 方向意图锁存状态(P2 无后缀 / P4 带 _4): 长边模式、本次转动总弧长、目标快照
         # 阶段首帧(计数器<1)必重判 → 锁存不会跨阶段泄漏, 故无需在 run() 各重置点额外清零
         self.swing_long_lock_ = False
         self.swing_arc_: float = 0.0
@@ -235,20 +234,20 @@ class ActionFusedNode:
         self.swing_long_lock_4 = False
         self.swing_arc_4: float = 0.0
         self.swing_ref_prev_4: float = 0.0
-        # [批V] 终点锁存状态(P2 无后缀 / P4 带 _4): 首次进20°置True→本次转动锁死最短,
+        # 终点锁存状态(P2 无后缀 / P4 带 _4): 首次进20°置True→本次转动锁死最短,
         #   超调回>20°也不回长边; restart(阶段首帧/retarget)重置False. 阶段首帧必重判→不跨阶段泄漏.
         self.swing_terminal_lock_ = False
         self.swing_terminal_lock_4 = False
-        # [批V] 上帧去抖后方向 flag(供 flag_changed 检测): None 表尚未收到, 首帧必重判(restart).
+        # 上帧去抖后方向 flag(供 flag_changed 检测): None 表尚未收到, 首帧必重判(restart).
         self.swing_dir_flag_prev_ = None
         self.swing_dir_flag_prev_4 = None
-        # [批V-限速] 意图反向输出限速状态(P2 无后缀 / P4 带 _4): 上帧最终 u 与限速激活标志.
+        # 意图反向输出限速状态(P2 无后缀 / P4 带 _4): 上帧最终 u 与限速激活标志.
         #   恒 flag 下 slew_active 永假 → u 逐位不变; 仅趋近段 flag 改变致方向切换时渐进.
         self.swing_u_prev_ = 0.0
         self.swing_u_prev_4 = 0.0
         self.swing_slew_active_ = False
         self.swing_slew_active_4 = False
-        # [批III B2] 纯诊断快照(供 /test_fused_controller_joystick_topic 的 .x/.y):
+        # 纯诊断快照(供 /test_fused_controller_joystick_topic 的 .x/.y):
         #   当前阶段的带符号误差与本次转动弧长. P2/P4 各写一行, **不参与任何控制计算**
         #   (P4 的带符号误差原本只是局部变量 dif_swing_angleadd_4, 发布处取不到).
         self.swing_err_signed_diag: float = 0.0
@@ -282,12 +281,6 @@ class ActionFusedNode:
         self.wxref_swing_angle_stage2: float = 0.0
         self.wxref_swing_angle_stage2_limit: float = 0.0
         self.wxref_swing_angle_stage2_limit_ad: float = 0.0
-        
-        
-        
-    
-
-
 
         self.last_ori_traj_time_: Optional[rospy.Time] = None
         self.wxref_traj_initialized_ = False
@@ -295,7 +288,6 @@ class ActionFusedNode:
         # self.max_rate_down: float = 25.0
         self.dif_bucket_anglepid: float = 0.0
         
-
         self.real_swing_angle_velocity: float = 0.0
         self.real_swing_angle: float = 0.0
         self.dif_swing_angle: float = 0.0  # 回转角度差值
@@ -315,14 +307,11 @@ class ActionFusedNode:
         self.dif_boom_anglepid6: float = 0.0  # boom角度差值
         self.dif_arm_anglepid7: float = 0.0  # arm角度差值
     
-  
         self.lim_dif_bucket_anglepid3: float = 0.0  # 铲斗角度差值
         self.lim_dif_bucket_anglepid4: float = 0.0  # 铲斗角度差值
         self.lim_dif_arm_anglepid3: float = 0.0  # 斗杆角度差值
         self.lim_dif_arm_anglepid4: float = 0.0  # 斗杆角度差值
         
-
-
         self.dif_boom_anglepid3: float = 0.0  # 动臂角度差值
         self.dif_boom_anglepid4: float = 0.0  # 动臂角度差值
 
@@ -361,7 +350,6 @@ class ActionFusedNode:
 
         self.calculate_boom3_pilot: float = 0.0
 
-
         self.calculate_arm_pilot: float = 0.0
         self.calculate_bucket_pilot: float = 0.0
         self.calculate_arm4_pilot: float = 0.0
@@ -375,7 +363,6 @@ class ActionFusedNode:
 
         self.rate_limit = RateLimitConfig()
         
-
         self.k_p: float = 0.0  # PD比例增益
         self.k_d: float = 0.0  # PD微分增益
         self.error: float = 0.0  # 上上一次的误差（用于微分计算）
@@ -566,10 +553,6 @@ class ActionFusedNode:
         # self.swing_pilot_fused_data_temp_end: float = 0.0
         self.calculate_swing_speed_fast_slow_: float = 0.0
         self.calculate_swing_speed_fast_slow_4: float = 0.0
-        # [批III A] 已删死变量: record_current_angle_swing_(P2快照) / High_Slow_Switch_Values / _4 / _4_5
-        #   —— 批III M1 后快慢判定只用 |e| 与 arc, 这些中点变量全文件只写不读(已逐处核实).
-        # [批III B2] record_current_angle_swing_4(P4 入口 amendment 快照)亦已删:
-        #   诊断 .y 改指向 swing_arc_diag(本次转动弧长), 不再需要该快照.
         # 新增arm_picth变量26.0125        
         self.arm_pitch: float = 0.0
         self.safety_counter = 0
@@ -730,18 +713,18 @@ class ActionFusedNode:
 
     def DigPoint_angleCallback(self, msg: Point): 
         # self.current_angle_swing_ = msg.x
-        self.digpoint_angle = self.normalize_angle(msg.x)  # [批II T1] 统一归一化到[0,360)
+        self.digpoint_angle = self.normalize_angle(msg.x)  # 统一归一化到[0,360)
 
         # print(f"挖掘点角度digpoint_angle:{self.digpoint_angle}")
 
     def clean_digPointCallback(self, msg: Quaternion):
         """/clean_digPoint：x 为清台阶段挖掘点"""
-        self.clean_digpoint_angle = self.normalize_angle(msg.x)  # [批II T1]
+        self.clean_digpoint_angle = self.normalize_angle(msg.x)
         self.clean_digpoint_received = True
         # print(f"清台阶段挖掘点clean_digpoint_angle:{self.clean_digpoint_angle}")
 
     def rear_cableCallback(self, msg: Point):
-        # [批II T1] 线缆角统一归一化(lb/ub 下方仍 %360, 幂等)
+        # 线缆角统一归一化(lb/ub 下方仍 %360, 幂等)
         self.record_7_wxref_swing_angle = self.normalize_angle(msg.x)
         self.rear_cable_deg = self.normalize_angle(msg.y)
         print("self.rear_cable_deg = msg.y {}".format(self.rear_cable_deg))
@@ -867,7 +850,7 @@ class ActionFusedNode:
     def swing_clockwise_flag_TopicCallback(self, msg: Bool):
         raw = bool(msg.data)
         self.swing_clockwise_switch = raw
-        # [批V] 方向去抖: 首帧立即采纳(不延迟起始方向); 之后方向**改变**需连续
+        # 方向去抖: 首帧立即采纳(不延迟起始方向); 之后方向**改变**需连续
         #   SWING_FLAG_DEBOUNCE_N 次同值回调才采纳, 滤单帧误发/毛刺.
         #   去抖值懒初始化(不入 __init__): 控制器以 getattr 回退 raw, 离线测试恒 flag 零差异.
         if not hasattr(self, 'swing_flag_debounced_'):
@@ -906,9 +889,9 @@ class ActionFusedNode:
     def SwingTopicCallback(self, msg: Point):
         # self.current_angle_swing_ = msg.x
         self.current_velovity_swing_ = msg.y
-        self.ref_angle_swing_ = self.normalize_angle(msg.z)  # [批II T1]
+        self.ref_angle_swing_ = self.normalize_angle(msg.z)
     def heading2swingCallback(self, msg: Float32):
-        # [批II T1] 当前角归一化: 线缆功能安全扇区判据与 amendment 分段阈值均假设 cur∈[0,360)
+        # 当前角归一化: 线缆功能安全扇区判据假设 cur∈[0,360)
         self.current_angle_swing_ = self.normalize_angle(msg.data)
         # print(f"current_angle_swing_:{self.current_angle_swing_}")
 
@@ -923,7 +906,7 @@ class ActionFusedNode:
     
     def stage2_TrajCallback(self, msg: Pose):
         self.wxref_swing_angle_stage2_limit= msg.orientation.x
-        # [批II T1] 单步±360 改为 %360 全归一化(该变量当前无读者, 防御性一致化)
+        # %360 全归一化(该变量当前无读者, 防御性一致化)
         self.wxref_swing_angle_stage2_limit_ad = self.normalize_angle(self.wxref_swing_angle_stage2_limit)
         self.wxref_swing_angle_stage2 = self.wxref_swing_angle_stage2_limit_ad
         # print(f"回调输出2阶段wxref_swing_angle_stage2:{self.wxref_swing_angle_stage2}")
@@ -953,8 +936,8 @@ class ActionFusedNode:
             self.wxref_traj_initialized_ = True
         self.wxref_limit_swing_angle = msg.orientation.x
 
-        # [批II T1] 上游实测越界(swing_slow.bag: -92.02~389.47, 505/1216帧≥360):
-        # 单步±360 改为 %360 全归一化(顺带修 C 缺口[360,540]);
+        # 上游实测越界(swing_slow.bag: -92.02~389.47, 505/1216帧≥360):
+        # %360 全归一化(顺带覆盖[360,540]缺口);
         # 原始值保留在 wxref_limit_swing_angle 供诊断
         self.wxref_limit_ad_swing_angle = self.normalize_angle(self.wxref_limit_swing_angle)
         self.wxref_swing_angle = self.wxref_limit_ad_swing_angle
@@ -1017,7 +1000,7 @@ class ActionFusedNode:
         self.truck_enu_point = msg
 
     def truck_swive_callback(self, msg: Float32):
-        self.truck_swive_data_angle = self.normalize_angle(msg.data)  # [批II T1]
+        self.truck_swive_data_angle = self.normalize_angle(msg.data)
 
     def imuvehicleTopicCallback(self, msg: imu_syd):
         self.vehicle_pitch = msg.pitch
@@ -1029,7 +1012,7 @@ class ActionFusedNode:
 
     def normalize_angle(self, angle):
         """将角度归一化到 [0, 360) 的范围内.
-        [批II T1] 非有限值(inf/nan)原样透传: %360 对 inf 返回 nan 会掩盖故障,
+        非有限值(inf/nan)原样透传: %360 对 inf 返回 nan 会掩盖故障,
         透传后由误差函数的 isfinite 守卫回退最短路径."""
         return angle % 360.0 if math.isfinite(angle) else angle
     def excavator_state_process_data(self):
@@ -1270,18 +1253,9 @@ class ActionFusedNode:
 
     def SWingfeedforwardpdcontroller(self):
         
-
- 
         # ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++#
-
-        # [批III B2] 原 amendment 解缠计算已删(键 record_4_wxref/record_4_current_angle_swing_end):
-        #   M1 后不参与快慢判定, B1 后不参与动臂联锁, 已无任何功能消费者.
         self.calculate_arm_pilot += 1
         self.calculate_boom3_pilot += 1
-
-
-    
-        
 
         self.randomnumberoutput = randomnumber()
         # printf("randomnumberoutput:%f\n",randomnumberoutput);
@@ -1342,28 +1316,24 @@ class ActionFusedNode:
 
         # 放200处  calculate_swing_speed_fast_slow_= 0.0; 
         self.calculate_swing_speed_fast_slow_ += 1
-        # [批III A] 原 counter<2 入口快照 record_current_angle_swing_=amendment 已删: 其唯一消费者是
-        #   只写不读的 High_Slow_Switch_Values. counter 自增保留 —— restart 判据(counter<1)仍依赖它.
+        # counter 自增保留: restart 判据(counter<1)依赖它.
 
-        # [批III M1] 快慢中点统一按"本次转动实际弧长 arc"计, 长边/最短路径同式(原 if/elif/else 三分支合并).
-        # 旧最短路径式 record+(ref-record)*frac 混用解缠域(record/amendment)与归一化域(ref):
+        # 快慢中点统一按"本次转动实际弧长 arc"计, 长边/最短路径同式.
+        # 若用最短路径式 record+(ref-record)*frac, 混用解缠域与归一化域:
         # 跨零行程两者不同圈 → 中点落到运动反方向 → 恒判"已过中点"而全程慢表.
         # 实机 swing_slow.bag phase2 段1(t=22.457): snap=29.716 ref=267.976(上游原始-92.02) e=-91.840,
-        #   amendment=-0.184(守卫键 record_4_wxref=29.473 是上一阶段残值, 故 cur>180 时取 cur-360),
         #   旧中点=+184.59(反方向) → 399帧仅4帧判快, 98.9%帧走慢表, 实机 u=-600 与慢表插值逐位相同(快表应1000).
-        # arc 由 helper 在 restart 时确定: 长边=e_raw∓360, 最短路径=e_raw(见 swing_error_by_direction),
-        #   故无需新增状态; 长边分支行为与批II T3 逐字一致.
-        # [批III A] 中点变量 High_Slow_Switch_Values 已删(只写不读), 判定等价式即下式.
+        # arc 由 helper 在 restart 时确定: 长边=e_raw∓360, 最短路径=e_raw(见 swing_error_by_direction), 无需新增状态.
         use_fast_swing = abs(self.dif_swing_angleadd) > (1.0 - SWING_MIDPOINT_FRAC) * abs(self.swing_arc_)
         self.swing_pilot_fused_data_temp = swing_pilot_fused_data_temp_high if use_fast_swing else swing_pilot_fused_data_temp_slow
         self.swing_pilot_fused_data_temp2 = (0 - self.swing_pilot_fused_data_temp) if self.dif_swing_angleadd < 0 else self.swing_pilot_fused_data_temp
 
-        # [震荡修复-组1 O1] 近目标(|e|<10°)幅值×0.5: 压单步冲量治到位超调 (离线扫参定, 待实机复核)
+        # O1 近目标(|e|<10°)幅值×0.5: 压单步冲量治到位超调 (离线扫参定, 待实机复核)
         if self.dif_swing_angle < 10.0:
             self.swing_pilot_fused_data_temp = self.swing_pilot_fused_data_temp * 0.5
             self.swing_pilot_fused_data_temp2 = (0 - self.swing_pilot_fused_data_temp) if self.dif_swing_angleadd < 0 else self.swing_pilot_fused_data_temp
 
-        # [震荡修复-组1 O2] 速度阻尼(电气刹车) b档自适应门控: 巡航(|e|>=th)全速不阻尼; 近目标线性接入
+        # O2 速度阻尼(电气刹车) b档自适应门控: 巡航(|e|>=th)全速不阻尼; 近目标线性接入
         # th=max(15, 0.9*|v|) ≈ 刹车距离 v*(delay+tau), 不用标定实机vmax; 实机y与角度增量反向(bag 694/698)→真速度=-y
         vel_signed = -self.current_velovity_swing_
         brake_th = max(15.0, 0.9 * abs(vel_signed))
@@ -1438,7 +1408,7 @@ class ActionFusedNode:
 
         # u_boom_fused_ = boom_pilot_fused_data_temp2 -1000.0;
         self.u_boom_fused_ = boom_pilot_fused_data_temp2 - 1000.0
-        # [批III B1] 回转接近目标的判据改用归一化域最短误差 self.dif_swing_angle(=|dif_swing_angleadd|),
+        # 回转接近目标的判据改用归一化域最短误差 self.dif_swing_angle(=|dif_swing_angleadd|),
         # 与斗杆联锁 add_2_2stage_switch_3stage_arm_down_function 同源(那里本来就用 dif_swing_angle).
         # 旧式 abs(ref_swing_angle - amendment) 混用归一化域 ref 与解缠域 amendment:
         #   amendment 被守卫移位 ±360 时该差值∈(340,380), 恒 >20 → 整个到位窗口一帧都不触发.
@@ -1447,7 +1417,6 @@ class ActionFusedNode:
         #   注: 该 bag 低估影响 —— 跨零到 267.976 的慢段未进 20° 就被切相位, M1 修好后才真正到位.
         # 本函数仅在 phase2 分支紧接 SWingfeedforwardpdcontroller 之后调用(已核实唯一调用点),
         #   故 dif_swing_angle 为同帧新鲜值; 长边锁存期间 |e_long|>20 恒成立 → 不会误触发.
-        # 阈值与 >0 下限逐字保留: 本次只换误差源, 不动判据结构.
         swing_dif_during2state = self.dif_swing_angle
         if swing_dif_during2state < 20 and swing_dif_during2state > 0:
             self.u_boom_fused_ = -800
@@ -1522,12 +1491,6 @@ class ActionFusedNode:
         if (self.distance_bucket_point_and_ground<0.6)and(self.dif_swing_angle<10):
             self.u_arm_fused_ = -1000
             # print(f"***************u_arm_fused_:{self.u_arm_fused_}")
-            
-
-       
-
-
-
         # print(f"u_boom_fused_:{self.u_boom_fused_}")
         # print(f"boom_pilot_fused_data_temp2:{boom_pilot_fused_data_temp2}")
         # print(f"dif_boom_anglepid2:{dif_boom_anglepid2}")
@@ -1565,7 +1528,7 @@ class ActionFusedNode:
         else:
             # 累加积分项，并进行限幅
             self.integral_swing_error += dif_anglepid
-            # [问题1修复] 抗积分饱和(anti-windup): 累加器钳到输出限幅对应的误差界.
+            # 抗积分饱和(anti-windup): 累加器钳到输出限幅对应的误差界.
             #   原累加器无界: 巡航末尾|e|<15窗口绕大后输出顶在限幅, 误差反号需~1.5s才退绕
             #   (实机 swing_b3_1215 bag 去程超调3.5~3.8° + 1.5~2.1s无效滞留 + 退绕瞬间±400踢跳,
             #    重建积分与实测.w逐位吻合). 钳位只去掉隐藏超额, 稳态输出上限不变,
@@ -1580,9 +1543,7 @@ class ActionFusedNode:
         return  integral_control_limt
         # print(f"integral_control:{integral_control}")
 
-        
-
-
+    
     # def add_4_boom_state_contorll_function(self):
     #     # 第一种变化率的方式控制数据的变化
     #     new_u_boom_fused = self.u_boom_fused_
@@ -2104,7 +2065,6 @@ class ActionFusedNode:
         # print(f"current_angle_bucket_:{self.current_angle_bucket_}")
         # print(f"current_angle_swing_:{self.current_angle_swing_}")
         # cankaojiaodu xianfu
-        # [缺陷A修复] 移除 abs 速度补偿: 幅值=|最短路径差|
         dif_swing_angle_end_4 = dif_swing_angle_4
 
         # print(f"---------------------4阶段斗杆轨迹 wxref_arm_angle_after_filter:{self.wxref_arm_angle_after_filter}")
@@ -2143,7 +2103,6 @@ class ActionFusedNode:
         # gentle_swing_output_slow_7 = [0, 0, 150, 300, 400, 400, 400,400, 600, 700, 700]
                 # 对异常的差值划归到[-180,+180)之间，正常的差值不作更改
         print("Before  self.dif_swing_angle_end_: {}".format(dif_swing_angle_end_4))
-        # [缺陷A修复] 不再 wrap 别名: 幅值已为|最短路径差|
         print("dif_swing_angle_end_4: {}".format(dif_swing_angle_end_4))
 
         swing_pilot_fused_data_temp_high = interpolate(dif_swing_angle_end_4, gentle_swing_input, gentle_swing_output)
@@ -2154,38 +2113,33 @@ class ActionFusedNode:
 
         # 放200处  calculate_swing_speed_fast_slow_= 0.0; 
         self.calculate_swing_speed_fast_slow_4 += 1
-        # [批III B2] 原 counter<2 入口快照 record_current_angle_swing_4=amendment 已删.
-        #   counter 自增保留 —— restart 判据(counter<1)仍依赖它.
+        # counter 自增保留: restart 判据(counter<1)依赖它.
 
         # print(f"swing_angle_percent:{swing_angle_percent}")
         if self.seqactionmode == 5:
             self.calculate_swing_speed_fast_slow_4 =0
-            # [清理] phase5门控降嵌套: if/else 改条件表达式 (语义不变)
             swing_pilot_fused_data_temp_4 = 0 if self.current_angle_boom_ < 12 else swing_pilot_fused_data_temp_slow
             print(f"5阶段 swing_pilot_fused_data_temp_4:{swing_pilot_fused_data_temp_4}")
         else:
-            # [批III M1] 同 P2: 百分比与中点统一按实际弧长 arc 计, 长边/最短路径合并(原 if/else 消除).
-            # 旧最短路径式用 comp=min/max(wxref, truck_swive) 与解缠域 record/amendment 相减,
+            # 同 P2: 百分比与中点统一按实际弧长 arc 计, 长边/最短路径合并.
+            # 旧最短路径式用 comp=min/max(wxref, truck_swive) 与解缠域相减,
             # 跨零不同圈 → 中点错位 → 恒慢表. 实机 swing_slow.bag phase4(t=44.364):
             #   snap4=320.526 wxref=29.473 truck_swive=379.473→%360=19.473 → comp=max=29.473,
-            #   |snap4-comp|=291.05→percent=0.55 → 旧中点=160.45, 而 amendment∈[320,387](守卫键
-            #   record_2_wxref=267.976 是上一阶段残值) → 恒判慢; 实机 e=46.967 时 u=552.19
+            #   |snap4-comp|=291.05→percent=0.55 → 旧中点=160.45 → 恒判慢; 实机 e=46.967 时 u=552.19
             #   与慢表插值 552.19 逐位相同(快表应 904.4). 全段 70.1% 帧走慢表.
-            # 注: truck_swive 入口已 %360(批II T1), 其自身无缺陷; 问题是与解缠域混用, 故不再参与快慢判定.
+            # 注: truck_swive 入口已 %360, 其自身无缺陷; 问题是与解缠域混用, 故不再参与快慢判定.
             swing_angle_err = abs(self.swing_arc_4)
             swing_angle_percent = interpolate(swing_angle_err, gentle_swing_angle_input, gentle_swing_angle_output)
-            # [批III A] 中点变量 High_Slow_Switch_Values_4 已删(只写不读), 判定等价式即下式.
             use_fast_4 = abs(dif_swing_angleadd_4) > (1.0 - swing_angle_percent) * abs(self.swing_arc_4)
             swing_pilot_fused_data_temp_4 = swing_pilot_fused_data_temp_high if use_fast_4 else swing_pilot_fused_data_temp_slow
 
-            # [震荡修复-组1 O1] 近目标(|e|<10°)幅值×0.5: 压单步冲量治到位超调 (离线扫参定, 待实机复核)
+            # O1 近目标(|e|<10°)幅值×0.5: 压单步冲量治到位超调 (离线扫参定, 待实机复核)
             if dif_swing_angle_4 < 10.0:
                 swing_pilot_fused_data_temp_4 = swing_pilot_fused_data_temp_4 * 0.5
 
-        # [清理A3] 符号if/else降为条件表达式 (保留原运算顺序, 浮点逐字不变)
         swing_pilot_fused_data_temp2_4 = (0 - swing_pilot_fused_data_temp_4 - armdiff_swing_pilot_fused_data_temp - 100.0) if dif_swing_angleadd_4 < 0 else (swing_pilot_fused_data_temp_4 + armdiff_swing_pilot_fused_data_temp)
 
-        # [震荡修复-组1 O2] 速度阻尼(电气刹车) b档自适应门控: 巡航(|e|>=th)全速不阻尼; 近目标线性接入
+        # O2 速度阻尼(电气刹车) b档自适应门控: 巡航(|e|>=th)全速不阻尼; 近目标线性接入
         # th=max(15, 0.9*|v|) ≈ 刹车距离 v*(delay+tau), 不用标定实机vmax; 实机y与角度增量反向(bag 694/698)→真速度=-y
         vel_signed = -self.current_velovity_swing_
         brake_th = max(15.0, 0.9 * abs(vel_signed))
@@ -2897,9 +2851,8 @@ class ActionFusedNode:
         self.u_fused_pub_.publish(u_fused_msg)
         # test_topic
         test_u_fused_msg = Quaternion()
-        # [批III B2] 诊断语义变更(对外接口, 已确认): 原 .x=解缠角 amendment / .y=P4 amendment 快照
-        #   改为当前阶段的"带符号误差 e_dir"与"本次转动弧长 arc" —— M1 后这两个量才真正决定
-        #   快慢表与方向, 排查价值高于已退场的解缠角. 老 bag 的 .x/.y 仍是旧语义, 回放脚本需区分.
+        # 诊断语义: .x=当前阶段带符号误差 e_dir / .y=本次转动弧长 arc(决定快慢表与方向的两个量).
+        #   老 bag 的 .x/.y 是旧语义(解缠角), 回放脚本需区分.
         test_u_fused_msg.x = self.swing_err_signed_diag
         test_u_fused_msg.y = self.swing_arc_diag
         test_u_fused_msg.z = self.record_4_wxref_swing_angle
