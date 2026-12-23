@@ -7,7 +7,7 @@
 ///   - 激活时生成 WP1/WP4/WP5/WP6 四个关键航路点
 ///   - Seg0(WP1→WP4): boom + swing 双阶跃 + 高度门控 + PCHIP 平滑收尾的两阶段策略
 ///   - Seg1(WP4→WP5): PCHIP 插值，回转到卸载方位（完成=播完+swing 到位；boom 保持不下降）
-///   - Seg2(WP5→WP6): PCHIP 插值，最终卸载姿态
+///   - Seg2(WP5→WP6): PCHIP 插值，最终卸载姿态（完成=铲斗角≥规划−提前量 或 姿态角≥阈值，OR）
 ///   - Seg0 Phase1→Phase2 跳转看 boom 带容差到位（若 arm deploy 已触发则额外等它走完）；
 ///     高度门控不阻塞入口，由 Phase2 宽限期后每帧检查与段边界检查兜底
 ///   - Seg0 斗杆「条件打出」(arm deploy)：boom 到位后经 IsArmDeploySafe() 路径级预检放行，
@@ -105,7 +105,8 @@ class DumpTrajectoryNode {
   SegResult CheckSegmentProgress();
 
   /// @brief 按段索引计算“归一化段误差” = max_j(err_j/tol_j)（逐关节达标判据）
-  /// <=1.0 即该段所有主导关节各自达标；seg0=swing+boom, seg1=swing, seg2=arm+bucket
+  /// <=1.0 即该段所有主导关节各自达标；seg0=swing+boom, seg1=swing,
+  /// seg2=铲斗角≥规划−提前量 或 姿态角(boom+arm+bucket)≥阈值（双判据 OR，允许过冲）
   double ComputeSegError(int seg_idx) const;
 
   /// @brief 重算卡车航向 truck_pose_.yaw_rad：
@@ -233,7 +234,10 @@ class DumpTrajectoryNode {
   double seg0_phase2_gate_grace_sec_ = 2.0;     // Phase2 启动后宽限期(s)：期内每帧门控不判，允许 boom 先 PCHIP 抬升
   ros::Time seg0_phase2_start_time_;            // Phase2 启动时刻（宽限期计算基准）
   double seg1_swing_tolerance_deg_ = 5.0;       // WP4→WP5：swing 到位阈值（播完后条件飞越等待用）
-  double seg2_bucket_tolerance_deg_ = 20.0;     // WP5→WP6：铲斗单向判据(实际≥规划即完成)的日志归一化尺度
+  double seg2_bucket_tolerance_deg_ = 20.0;     // WP5→WP6：未达标时日志归一化尺度（非完成阈值）
+  // Seg2 完成双判据（满足其一即完成，均允许过冲）：
+  double seg2_bucket_pre_deg_ = 5.0;            // 条件1：实际铲斗关节角 ≥ 规划卸载角 − 该提前量
+  double seg2_attitude_done_deg_ = -60.0;       // 条件2：姿态角(boom+arm+bucket) ≥ 该阈值
   double segment_timeout_factor_ = 2.0;    // 段超时倍率（段时间 × 该值）
   int segment_confirm_frames_ = 3;         // 段完成需连续确认帧数（防抖）
   int seg0_confirm_frames_ = 8;            // Seg0 专用确认帧数（覆盖 boom 阶跃后臂架液压振荡模态）

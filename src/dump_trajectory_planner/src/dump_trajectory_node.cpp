@@ -59,11 +59,13 @@ DumpTrajectoryNode::DumpTrajectoryNode(ros::NodeHandle& nh,
   reporter_.ReportUnloadPlanFinish(0.0f);
 
   ROS_INFO("[dump_traj] ready (4-WP online-plan mode). publish_rate=%.1fHz, "
-           "total_timeout=%.1fs, seg_tols=[%.1f/%.1f,%.1f,%.1f]deg",
+           "total_timeout=%.1fs, seg_tols=[%.1f/%.1f,%.1f,%.1f]deg, "
+           "seg2_done=[bucket>plan-%.1f OR attitude>=%.1f]deg",
            publish_rate_hz_, total_timeout_sec_,
            seg0_swing_tolerance_deg_, seg0_boom_tolerance_deg_,
            seg1_swing_tolerance_deg_,
-           seg2_bucket_tolerance_deg_);
+           seg2_bucket_tolerance_deg_,
+           seg2_bucket_pre_deg_, seg2_attitude_done_deg_);
 }
 
 // ==================== 初始化 ====================
@@ -148,6 +150,8 @@ void DumpTrajectoryNode::LoadParams() {
       pnh_.param("online_plan/seg0_phase2_gate_grace_sec", 2.0);
   seg1_swing_tolerance_deg_ = pnh_.param("online_plan/seg1_swing_deg", 5.0);
   seg2_bucket_tolerance_deg_ = pnh_.param("online_plan/seg2_bucket_deg", 20.0);
+  seg2_bucket_pre_deg_ = pnh_.param("online_plan/seg2_bucket_pre_deg", 5.0);
+  seg2_attitude_done_deg_ = pnh_.param("online_plan/seg2_attitude_done_deg", -60.0);
   segment_timeout_factor_ = pnh_.param("online_plan/segment_timeout_factor", 2.0);
   segment_confirm_frames_ = pnh_.param("online_plan/segment_confirm_frames", 3);
   seg0_confirm_frames_ = pnh_.param("online_plan/seg0_confirm_frames", 8);
@@ -1670,16 +1674,22 @@ double DumpTrajectoryNode::ComputeSegError(int seg_idx) const {
              std::max(seg1_swing_tolerance_deg_, 1e-6);
     }
     default: {
-      // WP5→WP6（最终卸载段）：卸载是铲斗“单向开启”过程，完成判据改为——
-      //   实际铲斗角 ≥ 规划卸载角即判阶段结束（料已卸出）；不使用绝对值容差、不再检查斗杆(arm)，
-      //   允许过冲（实际 > 规划）同样达标，避免过冲后 |Δ| 变大反而迟迟不完成。
-      //   返回值 <=1.0 表示达标；未达标时用 seg2_bucket_tolerance_deg_ 归一化“还差多少”并整体 +1，
-      //   保证 >1.0（完成阈值），同时便于日志观察剩余角。
+      // WP5→WP6（最终卸载段）：完成双判据（满足其一即完成，均允许过冲）——
+      //   条件1：实际铲斗关节角 ≥ 规划卸载角 − seg2_bucket_pre_deg_（差该提前量到位即完成）；
+      //   条件2：铲斗姿态角(boom+arm+bucket) ≥ seg2_attitude_done_deg_（张开越过阈值即完成）。
+      //   返回值 <=1.0 表示达标；未达标时取两条件中更接近达标的剩余比例，用
+      //   seg2_bucket_tolerance_deg_ 归一化并整体 +1，保证 >1.0（完成阈值），便于日志观察。
       const double bkt_remaining_deg =
           Rad2Deg(target.bucket) - Rad2Deg(cur.bucket);  // >0：尚未开启到规划卸载角
-      if (bkt_remaining_deg <= 0.0) return 0.0;          // 已达到/超过规划角 → 完成
-      return 1.0 + bkt_remaining_deg /
-             std::max(seg2_bucket_tolerance_deg_, 1e-6);
+      const double attitude_deg = Rad2Deg(cur.boom + cur.arm + cur.bucket);
+      const bool bucket_done = bkt_remaining_deg <= seg2_bucket_pre_deg_;
+      const bool attitude_done = attitude_deg >= seg2_attitude_done_deg_;
+      if (bucket_done || attitude_done) return 0.0;      // 任一判据达标（含过冲）→ 完成
+      const double scale = std::max(seg2_bucket_tolerance_deg_, 1e-6);
+      const double bucket_ratio = bkt_remaining_deg / scale;
+      const double attitude_ratio =
+          (seg2_attitude_done_deg_ - attitude_deg) / scale;  // >0：姿态角尚未到阈值
+      return 1.0 + std::min(bucket_ratio, attitude_ratio);
     }
   }
 }
