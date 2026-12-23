@@ -136,39 +136,46 @@ def swing_error_by_direction(ref, cur, flag, ref_raw, arc, long_lock, restart, t
             e_long = e_short - 360.0
         elif arc > 0.0 and e_short < 0.0:
             e_long = e_short + 360.0
-        # |e_long|>|arc|+容差 为粗大跳变兜底(单帧物理位移约4°, 正常不触发);
-        # 容差取 2×抖动幅值, 且 restart 帧不判(该帧 |e_long|≈|arc|, 抖动会误取消长边)
+        # |e_long|>|arc|+容差 为粗大跳变/噪声兜底(单帧物理位移约4°, 正常不触发);
+        # 容差取 2×抖动幅值, 且 restart 帧不判(该帧 |e_long|≈|arc|, 抖动会误取消长边).
+        # 兜底只钳幅值、保持长边方向, 绝不回最短: 长边起步 |e_long|≈|arc|, RTK 航向噪声
+        #   即可把 |e_long| 推过 |arc|+容差; 旧版回 e_short(与 arc 反号)会单帧把 u 从 -1000
+        #   翻到 +1000(绕大圈实测), 且 long_lock 置 False 后恒 flag 不再重判→不可逆丢长边,
+        #   控制器跟上游绕大圈意图对着干. 钳到 |arc| 既压住粗大幅值又不翻方向/不丢长边.
         if not restart and abs(e_long) > abs(arc) + SWING_ARC_TOL_DEG:
-            return e_short, False, arc, terminal_lock
+            e_long = math.copysign(abs(arc), e_long)
         return e_long, True, arc, terminal_lock
     return e_short, False, arc, terminal_lock
 
 
-# [批III B2] 解缠角 amendment 已整体退场: 原 swing_amendment_equiv(旧内联守卫 15 If/14 赋值
-#   的等价复刻, 30 行)与 swing_ref_end_norm(单步±360)一并删除. 退场依据(逐处核实):
-#   批III M1 把快慢判定改为 |e|>(1-frac)*|arc| → amendment 退出回转控制;
-#   批III B1 把 phase2 动臂联锁改为 dif_swing_angle → amendment 失去最后一个功能消费者;
-#   剩余引用仅诊断话题与 print, 已改指向"当前阶段带符号误差/本次弧长".
-# 角度域现由入口统一 %360 + angle_diff2normal_area 最短路径 + swing_error_by_direction
-#   的长边展开三者承担, 不再需要"把 cur 放进 ref 所在圈"的解缠表示.
+# 角度域由入口统一 %360 + angle_diff2normal_area 最短路径 + swing_error_by_direction
+#   的长边展开三者承担, 无需"把 cur 放进 ref 所在圈"的解缠表示(amendment 已退场).
 
-# [批III M1] 快慢切换中点系数: High = snap + frac*arc, use_fast = |e| > (1-frac)*|arc|.
+# 快慢切换中点系数: High = snap + frac*arc, use_fast = |e| > (1-frac)*|arc|.
 # |e| 域固定/动态阈值扫参均证伪(超调+5.6°或到位+4s), 故判据域仍用 |e| 不动.
-#   (注: 该扫参是在批I 旧中点式下做的, M1 后中点式已改, 结论仅作历史参考)
 SWING_MIDPOINT_FRAC = 0.65
-# [批II T2] 进入该范围即一次性锁存切最短路径(本次转动内不再回长边)
+# 进入该范围即一次性锁存切最短路径(本次转动内不再回长边)
 SWING_SHORT_LOCK_DEG = 20.0
-# [批II T2] 上游目标跳变阈值: wxref 是连续轨迹每帧微变, 若用"任何不等"判重判会使锁存每帧失效
+# 上游目标跳变阈值: wxref 是连续轨迹每帧微变, 若用"任何不等"判重判会使锁存每帧失效
 SWING_RETARGET_DEG = 10.0
-# [批II T2] 长边粗大跳变兜底容差 = 2× randomnumber() 抖动幅值(±1.5)
+# 长边粗大跳变兜底容差 = 2× randomnumber() 抖动幅值(±1.5)
 SWING_ARC_TOL_DEG = 3.0
-# [批V] 回转方向 flag 去抖: 方向**改变**需连续 N 次同值回调才采纳(首帧立即采纳, 不延迟起始方向).
+# 回转方向 flag 去抖: 方向**改变**需连续 N 次同值回调才采纳(首帧立即采纳, 不延迟起始方向).
 #   flag 回调约 10Hz, N=2≈0.2s, 滤单帧误发/毛刺; 恒定 flag 下去抖值==原始值(零行为差异).
 SWING_FLAG_DEBOUNCE_N = 2
-# [批V-限速] 意图反向(趋近段 flag 改变致方向切换)时, 最终 u 每帧最大变化量.
+# 输出反向限速: 最终 u 相对上帧发生大幅值符号反转时, 每帧最大变化量.
 #   取 400≈正常运行最大单帧Δu(风险探针 R5 实测), 使换向以正常动态速率渐进, 免机械冲击.
-#   仅在 flag_changed 且非 restart 且方向切换时激活; 恒 flag/近目标正常过零永不触发(零回归).
+#   激活改为 cause-agnostic(只看输出是否大幅翻号): 意图反向/长边兜底/retarget 重算等
+#   所有翻号路径全覆盖. 旧版仅 flag_changed 且非 restart 才激活, 兜底翻号与 retarget
+#   从 not _restart/_flag_changed 硬排除的后门绕过→绕大圈实测单帧 ±1000 猛甩.
 SWING_REVERSAL_SLEW = 400.0
+# 反向限速激活阈值: 上帧 u 幅值 > 此值 且 本帧(过零翻号 或 骤降到近零) 即判"危险大幅反向/塌缩".
+#   取 300: 病态满偏翻号(±1000→∓1000)与满偏骤降(±1000→≈0, retarget 实测)必触发;
+#   近目标 O3 滞环内小幅过零抖振(上帧<300)不触发; 恒 flag 干净闭环 u 不大幅翻号/塌缩→永不激活(零回归).
+SWING_REVERSAL_THRESH = 300.0
+# 大幅值塌缩判据: 上帧 |u|>THRESH 时, 本帧 |u| 跌到此值以下即判"骤降到近零"(retarget 重算致弧长骤缩).
+#   取 100: 只抓"满偏→近零"的病态塌缩; 长边中点快→慢切换(1000→600)幅值仍大, 不触发(保正常动态).
+SWING_COLLAPSE_THRESH = 100.0
 
 
 class ExcavatorState(IntEnum):
@@ -1281,30 +1288,27 @@ class ActionFusedNode:
 
         # printf("ref_swing_angle_temp:%f\n",ref_swing_angle_temp);
 
-        # [批II T2] 误差=按上游回转方向意图(本次转动起始|e|>20°且方向与最短相反→走长边;
+        # 误差=按上游回转方向意图(本次转动起始|e|>20°且方向与最短相反→走长边;
         # 进入20°→一次性锁存切最短, 不再回长边). restart=阶段首帧 或 目标跳变>10°
-        # ref_raw 传未加抖动的 wxref: 起始判定不受 randomnumber()(±1.5) 影响(批I R1 教训)
+        # ref_raw 传未加抖动的 wxref: 起始判定不受 randomnumber()(±1.5) 影响
         _restart = (self.calculate_swing_speed_fast_slow_ < 1
                     or abs(angle_diff2normal_area(self.wxref_swing_angle - self.swing_ref_prev_))
                     > SWING_RETARGET_DEG)
         _flag_now = getattr(self, 'swing_flag_debounced_', self.swing_clockwise_switch)
         _flag_changed = (_flag_now != self.swing_dir_flag_prev_)
         self.swing_dir_flag_prev_ = _flag_now
-        # [批V-限速] 捕获调用前方向状态, 供意图反向识别(仅趋近段 flag 改变致方向切换).
-        _old_lock, _old_arc = self.swing_long_lock_, self.swing_arc_
         self.dif_swing_angleadd, self.swing_long_lock_, self.swing_arc_, self.swing_terminal_lock_ = swing_error_by_direction(
             self.ref_swing_angle, self.current_angle_swing_, _flag_now,
             self.wxref_swing_angle, self.swing_arc_, self.swing_long_lock_, _restart,
             self.swing_terminal_lock_, _flag_changed)
         self.swing_ref_prev_ = self.wxref_swing_angle
-        # [批III B2] 纯诊断快照: 本阶段带符号误差与本次弧长(不参与控制)
+        # 纯诊断快照: 本阶段带符号误差与本次弧长(不参与控制)
         self.swing_err_signed_diag, self.swing_arc_diag = self.dif_swing_angleadd, self.swing_arc_
         print(f"00000000000000000dif_swing_angleadd:{self.dif_swing_angleadd}")
         print(f"00000000000000000ref_swing_angle:{self.ref_swing_angle}")
         
 
         self.dif_swing_angle = abs(self.dif_swing_angleadd)
-        # [缺陷A修复] 移除 abs(|e|-|K(v)|) 速度补偿与 wrap 别名: 幅值=|最短路径差|
         self.dif_swing_angle_end = self.dif_swing_angle
         print(f"00000000000000000dif_swing_angle_end:{self.dif_swing_angle_end}")
         # print("self.dif_swing_angle_end: {}".format(self.dif_swing_angle_end))
@@ -1342,22 +1346,22 @@ class ActionFusedNode:
 
         self.swing_integral_control = self.update_integral_swing_control(-250.0, 250, 15.0, self.dif_swing_angleadd, 6.0)
         self.u_swing_fused_ = self.swing_pilot_fused_data_temp2+ self.swing_integral_control
-        # [震荡修复-组1 O3] 到位死区+滞环锁存: |e|<1且|v|<3锁存u=0; |e|>2解锁 (b档配套: 速度阈放宽以锁住小幅抖振)
+        # O3 到位死区+滞环锁存: |e|<1且|v|<3锁存u=0; |e|>2解锁 (b档配套: 速度阈放宽以锁住小幅抖振)
         if self.dif_swing_angle < 1.0 and abs(vel_signed) < 3.0:
             self.swing_hold_latch_ = True
         elif self.dif_swing_angle > 2.0:
             self.swing_hold_latch_ = False
         if getattr(self, 'swing_hold_latch_', False):
             self.u_swing_fused_ = 0.0
-            # [震荡修复-组1 O3] 锁存期间清积分(输出+累加器): 防 |e|<2 残差逐帧绕满, 解锁瞬间±250踢跳
+            # O3 锁存期间清积分(输出+累加器): 防 |e|<2 残差逐帧绕满, 解锁瞬间±250踢跳
             self.swing_integral_control = 0.0
             self.integral_swing_error = 0.0
-        # [批V-限速] 意图反向输出限速: 仅 flag_changed 且非 restart 且方向切换(long_lock 翻转或 arc 符号翻转)
-        #   才激活; 激活后最终 u 每帧最多变 SWING_REVERSAL_SLEW, 追上目标即解除. 恒 flag 永不激活(零回归).
-        _reversal = (_flag_changed and not _restart
-                     and (self.swing_long_lock_ != _old_lock
-                          or (_old_arc != 0.0 and self.swing_arc_ != 0.0
-                              and (_old_arc < 0.0) != (self.swing_arc_ < 0.0))))
+        # 输出反向限速(cause-agnostic): 上帧 |u|>THRESH 且本帧(过零翻号 或 骤降到近零)即激活,
+        #   覆盖意图反向/长边兜底翻号/retarget 弧长骤缩塌缩等所有病态大幅突变; 激活后 u 每帧最多变
+        #   SLEW, 追上(|Δu|<=SLEW)即解除. 恒 flag 干净闭环 u 不大幅翻号/塌缩→永不激活(零回归).
+        _reversal = (abs(self.swing_u_prev_) > SWING_REVERSAL_THRESH
+                     and (self.swing_u_prev_ * self.u_swing_fused_ < 0.0
+                          or abs(self.u_swing_fused_) < SWING_COLLAPSE_THRESH))
         if _reversal:
             self.swing_slew_active_ = True
         if self.swing_slew_active_:
@@ -2028,30 +2032,26 @@ class ActionFusedNode:
         #         self.record_2_wxref_swing_angle= self.record_3_wxref_swing_angle
         #         self.record_2_current_angle_swing_end=self.record_3_current_angle_swing_end
 
-        # [批III B2] 原 amendment 解缠计算已删(键 record_2_wxref/record_2_current_angle_swing_end)
-
         real_swing_angle_velocity_input = [-40, -40, -32, -18, -9, -2, 0, 2, 9, 18, 32, 40, 40]  # -左 +右dps = °/s 范围  -327dps 至 +327dps
         real_swing_angle_velocity_output = [15, 15, 15, 10, 5, 2, 0, 2, 5, 10, 15, 15, 15]  # jisuancuowu 
 
         ref_swing_angle_temp_4 = abs(interpolate(self.current_velovity_swing_, real_swing_angle_velocity_input, real_swing_angle_velocity_output))
         print(f"4阶段--角速度current_velovity_swing_:{self.current_velovity_swing_}")
         
-        # [批II T2] 误差=按上游回转方向意图(同 P2); allow_long=False 用于 phase5:
-        # 该段计数器每帧重置会使锁存失效, 故保持/卸载段一律最短路径(批I R3)
+        # 误差=按上游回转方向意图(同 P2); allow_long=False 用于 phase5:
+        # 该段计数器每帧重置会使锁存失效, 故保持/卸载段一律最短路径
         _restart4 = (self.calculate_swing_speed_fast_slow_4 < 1
                      or abs(angle_diff2normal_area(self.wxref_swing_angle - self.swing_ref_prev_4))
                      > SWING_RETARGET_DEG)
         _flag_now4 = getattr(self, 'swing_flag_debounced_', self.swing_clockwise_switch)
         _flag_changed4 = (_flag_now4 != self.swing_dir_flag_prev_4)
         self.swing_dir_flag_prev_4 = _flag_now4
-        # [批V-限速] 捕获调用前方向状态(同 P2).
-        _old_lock4, _old_arc4 = self.swing_long_lock_4, self.swing_arc_4
         dif_swing_angleadd_4, self.swing_long_lock_4, self.swing_arc_4, self.swing_terminal_lock_4 = swing_error_by_direction(
             self.wxref_swing_angle, self.current_angle_swing_, _flag_now4,
             self.wxref_swing_angle, self.swing_arc_4, self.swing_long_lock_4, _restart4,
             self.swing_terminal_lock_4, _flag_changed4, self.seqactionmode != 5)
         self.swing_ref_prev_4 = self.wxref_swing_angle
-        # [批III B2] 纯诊断快照: 本阶段带符号误差与本次弧长(不参与控制)
+        # 纯诊断快照: 本阶段带符号误差与本次弧长(不参与控制)
         self.swing_err_signed_diag, self.swing_arc_diag = dif_swing_angleadd_4, self.swing_arc_4
 
         dif_swing_angle_4 = abs(dif_swing_angleadd_4)
@@ -2147,25 +2147,23 @@ class ActionFusedNode:
         swing_pilot_fused_data_temp2_4 = swing_pilot_fused_data_temp2_4 - 24.0 * vel_signed * brake_w
 
 
-        # [清理] 死分支删除: A修复后 |e|<=180, >180 永不成立; 原两分支同值
         swing_pilot_fused_data_temp_end_4 = swing_pilot_fused_data_temp2_4
 
         # self.swing_integral_control_4 = self.update_integral_swing_control(-250, 250, 13.0, dif_swing_angleadd_4, 10.0)
         self.swing_integral_control_4 = self.update_integral_swing_control(-200, 200, 15.0, dif_swing_angleadd_4, 15.0)
         self.u_swing_fused_ = (swing_pilot_fused_data_temp_end_4+ self.swing_integral_control_4)
-        # [震荡修复-组1 O3] 到位死区+滞环锁存: |e|<1且|v|<3锁存u=0; |e|>2解锁 (b档配套: 速度阈放宽以锁住小幅抖振)
-        # [清理A4] 滞环进入/解锁降为条件表达式链 (带内保持上帧latch, 语义不变)
+        # O3 到位死区+滞环锁存: |e|<1且|v|<3锁存u=0; |e|>2解锁 (b档配套: 速度阈放宽以锁住小幅抖振)
         self.swing_hold_latch_ = True if (dif_swing_angle_4 < 1.0 and abs(vel_signed) < 3.0) else (False if dif_swing_angle_4 > 2.0 else getattr(self, 'swing_hold_latch_', False))
         if getattr(self, 'swing_hold_latch_', False):
             self.u_swing_fused_ = 0.0
-            # [震荡修复-组1 O3] 锁存期间清积分(输出+累加器): 防 |e|<2 残差逐帧绕满, 解锁瞬间±200踢跳
+            # O3 锁存期间清积分(输出+累加器): 防 |e|<2 残差逐帧绕满, 解锁瞬间±200踢跳
             self.swing_integral_control_4 = 0.0
             self.integral_swing_error = 0.0
-        # [批V-限速] 意图反向输出限速(同 P2, _4 状态): phase5 计数器每帧重置→_restart4 恒真→永不激活.
-        _reversal4 = (_flag_changed4 and not _restart4
-                      and (self.swing_long_lock_4 != _old_lock4
-                           or (_old_arc4 != 0.0 and self.swing_arc_4 != 0.0
-                               and (_old_arc4 < 0.0) != (self.swing_arc_4 < 0.0))))
+        # 输出反向限速(同 P2, _4 状态, cause-agnostic): 上帧 |u|>THRESH 且本帧(过零翻号 或 骤降到近零)即激活,
+        #   覆盖意图反向/长边兜底翻号/retarget 塌缩所有病态大幅突变; 恒 flag 干净闭环不大幅突变→永不激活(零回归).
+        _reversal4 = (abs(self.swing_u_prev_4) > SWING_REVERSAL_THRESH
+                      and (self.swing_u_prev_4 * self.u_swing_fused_ < 0.0
+                           or abs(self.u_swing_fused_) < SWING_COLLAPSE_THRESH))
         if _reversal4:
             self.swing_slew_active_4 = True
         if self.swing_slew_active_4:
