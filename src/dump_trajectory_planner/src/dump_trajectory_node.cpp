@@ -264,7 +264,7 @@ void DumpTrajectoryNode::TruckPoseCallback(
     const geometry_msgs::Quaternion::ConstPtr& msg) {
   // x/y/z = 卡车中心（近点）坐标（base/下车体系, m）；w = RTK方位角 α (deg, 北0顺时针)
   // 卡车航向优先由「近点→远点」连线决定（见 RecomputeTruckYaw），
-  // 远点未收到时回退 RTK 换算 β = (180 − α) mod 360。
+  // 远点未收到时回退 RTK 换算 β = (360 − α) mod 360。
   const bool first_recv = !truck_pose_valid_;
   truck_pose_.center_x = msg->x;
   truck_pose_.center_y = msg->y;
@@ -338,7 +338,7 @@ void DumpTrajectoryNode::RecomputeTruckYaw() {
     if (d < 0.0) d += 360.0;
     return d;
   };
-  const double beta_rtk = norm360(180.0 - truck_pose_.rtk_heading_deg);
+  const double beta_rtk = norm360(360.0 - truck_pose_.rtk_heading_deg);
   double beta_line = -1.0;
   bool line_ok = false;
   if (unload_far_valid_) {

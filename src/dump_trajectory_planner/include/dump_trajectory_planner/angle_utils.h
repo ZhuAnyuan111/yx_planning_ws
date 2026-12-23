@@ -44,7 +44,7 @@ double MaxJointErrorDeg(const kinematics::JointState& a,
 /// 与 forward=(cosβ,sinβ) 约定一致（forward 由 near 指向 far）。
 /// 近点与远点坐标必须均为挖机下车体（base）系。
 /// 远点无效（far_valid=false）或两点几乎重合（连线长 ≤ min_line_len）时，
-/// 回退 RTK 方位角换算 β = (180 − α) mod 360。
+/// 回退 RTK 方位角换算 β = (360 − α) mod 360（α 北0顺时针，base 系 x北y西）。
 ///
 /// @param near_x,near_y  近点 base 系坐标 (m)
 /// @param far_x,far_y    远点 base 系坐标 (m)

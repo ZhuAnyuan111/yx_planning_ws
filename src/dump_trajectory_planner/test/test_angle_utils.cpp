@@ -195,7 +195,7 @@ TEST(AngleUtils, MaxJointError_BoomDominates) {
 }
 
 // ==================== ComputeTruckHeadingBetaDeg ====================
-// 卡车航向：优先近点→远点连线 atan2(Δy,Δx)，远点无效/重合回退 RTK β=(180−α)。
+// 卡车航向：优先近点→远点连线 atan2(Δy,Δx)，远点无效/重合回退 RTK β=(360−α)。
 
 // ---- 连线方向：四象限轴向（from_line=true）----
 TEST(TruckHeading, Line_AxisAligned_Quadrants) {
@@ -235,26 +235,26 @@ TEST(TruckHeading, Line_TranslationInvariant) {
   EXPECT_NEAR(b1, b2, 1e-9);
 }
 
-// ---- 回退：远点无效 → RTK β=(180−α)，from_line=false ----
+// ---- 回退：远点无效 → RTK β=(360−α)，from_line=false ----
 TEST(TruckHeading, Fallback_FarInvalid) {
   bool from_line = true;
-  // α=60 → β=120（即使给出了 far 坐标，far_valid=false 也应回退）
+  // α=60 → β=300（即使给出了 far 坐标，far_valid=false 也应回退）
   EXPECT_NEAR(ComputeTruckHeadingBetaDeg(0, 0, 5, 5, false, 60, &from_line),
-              120.0, 1e-9);
+              300.0, 1e-9);
   EXPECT_FALSE(from_line);
-  // α=0 → 180；α=180 → 0；α=90 → 90
-  EXPECT_NEAR(ComputeTruckHeadingBetaDeg(0, 0, 0, 0, false, 0), 180.0, 1e-9);
-  EXPECT_NEAR(ComputeTruckHeadingBetaDeg(0, 0, 0, 0, false, 180), 0.0, 1e-9);
-  EXPECT_NEAR(ComputeTruckHeadingBetaDeg(0, 0, 0, 0, false, 90), 90.0, 1e-9);
-  // α=270 → 180−270=-90 → 回包 270
-  EXPECT_NEAR(ComputeTruckHeadingBetaDeg(0, 0, 0, 0, false, 270), 270.0, 1e-9);
+  // α=0 → 0；α=180 → 180；α=90 → 270
+  EXPECT_NEAR(ComputeTruckHeadingBetaDeg(0, 0, 0, 0, false, 0), 0.0, 1e-9);
+  EXPECT_NEAR(ComputeTruckHeadingBetaDeg(0, 0, 0, 0, false, 180), 180.0, 1e-9);
+  EXPECT_NEAR(ComputeTruckHeadingBetaDeg(0, 0, 0, 0, false, 90), 270.0, 1e-9);
+  // α=270 → 360−270=90
+  EXPECT_NEAR(ComputeTruckHeadingBetaDeg(0, 0, 0, 0, false, 270), 90.0, 1e-9);
 }
 
 // ---- 回退：两点重合（far_valid=true 但连线长=0）----
 TEST(TruckHeading, Fallback_Coincident) {
   bool from_line = true;
   EXPECT_NEAR(ComputeTruckHeadingBetaDeg(4, 8, 4, 8, true, 90, &from_line),
-              90.0, 1e-9);
+              270.0, 1e-9);
   EXPECT_FALSE(from_line);
 }
 
@@ -264,7 +264,7 @@ TEST(TruckHeading, Fallback_BelowMinLineLen) {
   // 连线长 0.5 < min_line_len=1.0 → 回退 RTK
   EXPECT_NEAR(ComputeTruckHeadingBetaDeg(0, 0, 0.5, 0, true, 60,
                                          &from_line, 1.0),
-              120.0, 1e-9);
+              300.0, 1e-9);
   EXPECT_FALSE(from_line);
   // 连线长 1.5 > min_line_len=1.0 → 用连线 → 0°
   EXPECT_NEAR(ComputeTruckHeadingBetaDeg(0, 0, 1.5, 0, true, 60,
@@ -276,7 +276,7 @@ TEST(TruckHeading, Fallback_BelowMinLineLen) {
 // ---- 一致性：远点沿 RTK 航向的 forward=(cosβ,sinβ) 放置时，连线法与回退法结果相同 ----
 TEST(TruckHeading, LineAndRtkConsistent) {
   const double alpha = 60.0;                 // RTK 方位角
-  const double beta_rtk = WrapTo360Deg(180.0 - alpha);  // =120°
+  const double beta_rtk = WrapTo360Deg(360.0 - alpha);  // =300°
   // 沿 forward=(cosβ,sinβ) 放远点
   const double fx = std::cos(Deg2Rad(beta_rtk));
   const double fy = std::sin(Deg2Rad(beta_rtk));

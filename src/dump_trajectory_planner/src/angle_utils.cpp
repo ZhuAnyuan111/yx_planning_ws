@@ -61,8 +61,8 @@ double ComputeTruckHeadingBetaDeg(double near_x, double near_y,
     beta_deg = Rad2Deg(std::atan2(dy, dx));
     used_line = true;
   } else {
-    // 回退：RTK 方位角 α → β = (180 − α)
-    beta_deg = 180.0 - rtk_alpha_deg;
+    // 回退：RTK 方位角 α（北0顺时针）→ base 系（x北y西）航向 β = (360 − α)
+    beta_deg = 360.0 - rtk_alpha_deg;
   }
   if (from_line != nullptr) *from_line = used_line;
   return WrapTo360Deg(beta_deg);
