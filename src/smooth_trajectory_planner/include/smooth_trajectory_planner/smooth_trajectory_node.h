@@ -9,7 +9,8 @@
 /// 激活：/Sys_SeqAction (std_msgs/Float64) data==6.0 触发；非 6.0 时停止/复位。
 ///
 /// 几何：
-///   - 由卡车位姿（中心 + RTK 方位角）确定 base 系航向 β=(180−α) mod 360；
+///   - 卡车 base 系航向 β 优先由「近点→远点」连线确定 β=atan2(far−near)；
+///     远点无效/重合时回退 RTK 方位角换算 β=(360−α) mod 360（与 dump 一致）；
 ///   - 方向向量 dir=(cosβ, sinβ)；
 ///   - 车尾起点 tail = center − (L/2 − inset)·dir；
 ///   - 车头终点 head = center + (L/2 − inset)·dir；
@@ -24,10 +25,12 @@
 ///   boom/bucket 每帧填充当前实测角（不主动命令）。
 ///
 /// 输入话题：
-///   /joints_angle             (geometry_msgs/Quaternion) x=boom, y=arm, z=bucket（度）
-///   /heading2swing_topic      (std_msgs/Float32)         data=swing（度）
-///   /truck_center_unloadpoint (geometry_msgs/Quaternion) x/y/z=中心(z=RTK高), w=RTK方位角α
-///   /Sys_SeqAction            (std_msgs/Float64)         data==6.0 激活抹平
+///   /joints_angle               (geometry_msgs/Quaternion) x=boom, y=arm, z=bucket（度）
+///   /heading2swing_topic        (std_msgs/Float32)         data=swing（度）
+///   /truck_center_unloadpoint   (geometry_msgs/Quaternion) x/y/z=卡车近点(z=RTK高)；w 弃用(常为1非航向)
+///   /truck_center_unloadpoint_2 (geometry_msgs/Quaternion) x/y=卡车远点(base系)，用于连线航向
+///   /truck_center_point         (geometry_msgs/Quaternion) w=RTK方位角α(北0顺时针)，航向回退源
+///   /Sys_SeqAction              (std_msgs/Float64)         data==6.0 激活抹平
 ///
 /// 输出话题：
 ///   /RefDeviceTraj_Smooth (geometry_msgs/Pose)
@@ -72,7 +75,13 @@ class SmoothTrajectoryNode {
   void JointsCallback(const geometry_msgs::Quaternion::ConstPtr& msg);
   void SwingCallback(const std_msgs::Float32::ConstPtr& msg);
   void TruckPoseCallback(const geometry_msgs::Quaternion::ConstPtr& msg);
+  void TruckPoseFarCallback(const geometry_msgs::Quaternion::ConstPtr& msg);
+  void TruckRtkHeadingCallback(const geometry_msgs::Quaternion::ConstPtr& msg);
   void ActivateCallback(const std_msgs::Float64::ConstPtr& msg);
+
+  /// 重算卡车航向 truck_yaw_rad_：优先「近点→远点」连线，远点无效/重合回退 RTK α。
+  /// 数学下沉到 ComputeTruckHeadingBetaDeg（纯 C++、可离线单测），与 dump 一致。
+  void RecomputeTruckYaw();
 
   // ==================== 定时器与阶段执行 ====================
   void TimerCallback(const ros::TimerEvent& event);
@@ -124,7 +133,9 @@ class SmoothTrajectoryNode {
   // 订阅
   ros::Subscriber sub_joints_;      // /joints_angle
   ros::Subscriber sub_swing_;       // /heading2swing_topic
-  ros::Subscriber sub_truck_pose_;  // /truck_center_unloadpoint
+  ros::Subscriber sub_truck_pose_;  // /truck_center_unloadpoint（卡车近点）
+  ros::Subscriber sub_truck_pose_far_;  // /truck_center_unloadpoint_2（卡车远点）
+  ros::Subscriber sub_truck_rtk_;   // /truck_center_point（卡车 RTK 航向角 α）
   ros::Subscriber sub_activate_;    // /Sys_SeqAction
 
   // 发布
@@ -178,13 +189,20 @@ class SmoothTrajectoryNode {
   ros::Time last_timer_time_;          // 上一帧定时器时刻（计算 dt）
 
   // ---- 卡车位姿缓存 ----
-  double truck_center_x_ = 0.0;
-  double truck_center_y_ = 0.0;
+  double truck_center_x_ = 0.0;        // 近点 x（base 系, m）
+  double truck_center_y_ = 0.0;        // 近点 y（base 系, m）
   double truck_center_z_ = 0.0;        // RTK 高度
-  double truck_rtk_heading_deg_ = 0.0; // RTK 方位角 α
+  double truck_rtk_heading_deg_ = 0.0; // RTK 方位角 α，取自 /truck_center_point.w
   double truck_yaw_rad_ = 0.0;         // base 系航向 β (rad)
   bool truck_pose_valid_ = false;
   ros::Time last_truck_time_;
+
+  // ---- 航向多源缓存（与 dump 一致：粘滞，收到后不清除，不要求同帧）----
+  double unload_far_x_ = 0.0;          // 远点 x（base 系, m）
+  double unload_far_y_ = 0.0;          // 远点 y（base 系, m）
+  bool unload_far_valid_ = false;      // 远点是否已收到
+  bool rtk_heading_valid_ = false;     // 独立 RTK 航向是否已收到
+  bool truck_yaw_from_line_ = false;   // 当前航向来源：true=连线，false=RTK 回退
 
   // ---- 抹平起终点关节目标（激活时 IK 计算，度）----
   double swing_start_deg_ = 0.0;       // 车尾起点 swing

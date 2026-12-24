@@ -22,4 +22,16 @@ double SignedShortestDiffDeg(double a_deg, double b_deg);
 /// 两角之间的无符号最短角距 (deg)，返回值 ∈ [0, 180]
 double ShortestAngularDistanceDeg(double a_deg, double b_deg);
 
+/// 计算卡车 base 系航向 β (deg，归一到 [0,360))。与 dump_trajectory_planner 一致：
+/// 优先「近点→远点」连线 β=atan2(far.y−near.y, far.x−near.x)（两点均为 base 系）；
+/// 远点无效（far_valid=false）或两点几乎重合（连线长 ≤ min_line_len）时，
+/// 回退 RTK 方位角换算 β=(360−α) mod 360（α 北0顺时针，base 系 x北y西）。
+/// @param from_line [out,可空] 航向来源：true=连线，false=RTK 回退
+/// @param min_line_len 连线最小有效长度 (m)，低于此值视为重合
+double ComputeTruckHeadingBetaDeg(double near_x, double near_y,
+                                  double far_x, double far_y,
+                                  bool far_valid, double rtk_alpha_deg,
+                                  bool* from_line = nullptr,
+                                  double min_line_len = 1e-6);
+
 }  // namespace smooth_trajectory_planner

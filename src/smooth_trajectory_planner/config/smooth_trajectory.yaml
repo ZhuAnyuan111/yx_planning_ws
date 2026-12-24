@@ -6,9 +6,9 @@
 # ---- kinematics 运动学参数（由 KinematicsSolver 从 pnh/kinematics/... 加载）----
 kinematics:
   # 连杆长度 (m)
-  boom_length: 6.987
-  arm_length: 2.797
-  bucket_tooth_length: 2.359
+  boom_length: 7.404
+  arm_length: 2.613
+  bucket_tooth_length: 2.194
   # 动臂销轴相对回转中心的偏置 (m)
   boom_pivot_x: 0.09
   boom_pivot_y: 0.03
@@ -19,7 +19,7 @@ kinematics:
   arm_joint_lower:  -150.0
   arm_joint_upper:     -30.0
   bucket_joint_lower: -135.0
-  bucket_joint_upper:   30.0
+  bucket_joint_upper:   20.0
 
 # ---- 抹平范围点计算 ----
 smooth:
@@ -32,7 +32,7 @@ smooth:
   # 车厢头尾内缩裕量 (m)：起终点沿厢长方向内缩，防铲斗碰厢壁
   box_inset: 0.3
   # IK 求解固定铲斗关节角 (deg)
-  bucket_angle_deg: 25.0
+  bucket_angle_deg: 0.0
   # IK 目标点语义：true=斗杆-铲斗铰接点(bucket_tooth_length_override=0)，false=齿尖
   use_pivot_as_target: true
   # ---- IK 失败降级（起终点不可达时不拒绝激活，在能力范围内抹平）----
@@ -40,8 +40,7 @@ smooth:
   shrink_step_m: 0.1
   # 最小有效抹平跨度 (m)：降级后区间跨度低于此值视为无意义，继续降级
   min_smooth_span_m: 0.5
-  # 卡车航向来源: line_first(默认,近/远点连线优先+RTK回退) / line_only(仅连线) / rtk_only(仅RTK)
-  heading_source: line_first
+  # 卡车航向：与 dump 一致，固定「近点→远点连线优先 + RTK(360−α)回退」，无来源开关参数
 
 # ---- 逐帧发布频率 (Hz) ----
 publish_rate: 10.0

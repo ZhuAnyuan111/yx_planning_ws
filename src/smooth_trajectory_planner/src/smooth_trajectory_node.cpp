@@ -66,7 +66,7 @@ void SmoothTrajectoryNode::LoadParams() {
   smooth_height_bias_ = pnh_.param("smooth/smooth_height_bias", 0.0);
   truck_box_length_ = pnh_.param("smooth/truck_box_length", 5.0);
   box_inset_ = pnh_.param("smooth/box_inset", 0.3);
-  bucket_angle_deg_ = pnh_.param("smooth/bucket_angle_deg", 25.0);
+  bucket_angle_deg_ = pnh_.param("smooth/bucket_angle_deg", 0.0);
   use_pivot_as_target_ = pnh_.param("smooth/use_pivot_as_target", true);
   shrink_step_m_ = pnh_.param("smooth/shrink_step_m", 0.1);
   min_smooth_span_m_ = pnh_.param("smooth/min_smooth_span_m", 0.5);
@@ -104,6 +104,10 @@ void SmoothTrajectoryNode::SetupTopics() {
                              &SmoothTrajectoryNode::SwingCallback, this);
   sub_truck_pose_ = nh_.subscribe("/truck_center_unloadpoint", 1,
                                   &SmoothTrajectoryNode::TruckPoseCallback, this);
+  sub_truck_pose_far_ = nh_.subscribe("/truck_center_unloadpoint_2", 1,
+                                      &SmoothTrajectoryNode::TruckPoseFarCallback, this);
+  sub_truck_rtk_ = nh_.subscribe("/truck_center_point", 1,
+                                 &SmoothTrajectoryNode::TruckRtkHeadingCallback, this);
   sub_activate_ = nh_.subscribe("/Sys_SeqAction", 1,
                                 &SmoothTrajectoryNode::ActivateCallback, this);
 
@@ -141,25 +145,101 @@ void SmoothTrajectoryNode::SwingCallback(const std_msgs::Float32::ConstPtr& msg)
 
 void SmoothTrajectoryNode::TruckPoseCallback(
     const geometry_msgs::Quaternion::ConstPtr& msg) {
-  // x/y/z = 卡车中心坐标（z 为 RTK 高度）；w = RTK 方位角 α (deg, 北0顺时针)
-  // base 系卡车航向 β = (180 − α) mod 360 → rad
+  // x/y/z = 卡车中心（近点）坐标（base 系, m；z 为 RTK 高度）。
+  // 卡车航向优先由「近点→远点」连线决定（见 RecomputeTruckYaw），
+  // 远点未收到时回退 RTK 换算 β = (360 − α) mod 360。
   const bool first_frame = !truck_pose_valid_;
   truck_center_x_ = msg->x;
   truck_center_y_ = msg->y;
   truck_center_z_ = msg->z;
-  truck_rtk_heading_deg_ = msg->w;
-  double beta_deg = std::fmod(180.0 - msg->w, 360.0);
-  if (beta_deg < 0.0) beta_deg += 360.0;
-  truck_yaw_rad_ = Deg2Rad(beta_deg);
+  // 注意：RTK 航向角 α 不再取自本话题的 w（实测 w 常为 1、非航向角），
+  // 改由专用话题 /truck_center_point 的 w 提供（见 TruckRtkHeadingCallback）。
   truck_pose_valid_ = true;
   last_truck_time_ = ros::Time::now();
 
+  // 航向：若远点已到则用近点→远点连线，否则回退 RTK α
+  RecomputeTruckYaw();
+
+  // 仅首次到达打印一次（该话题高频发布，避免每帧刷屏）
   if (first_frame) {
     ROS_INFO("[smooth_traj] first /truck_center_unloadpoint: (%.2f, %.2f, "
-             "%.2f) m, rtk_heading=%.2f deg -> yaw_base=%.2f deg",
+             "%.2f) m, rtk_heading=%.2f deg -> yaw_base=%.2f deg (%s)",
              truck_center_x_, truck_center_y_, truck_center_z_,
-             truck_rtk_heading_deg_, Rad2Deg(truck_yaw_rad_));
+             truck_rtk_heading_deg_, Rad2Deg(truck_yaw_rad_),
+             truck_yaw_from_line_ ? "near->far line" : "RTK alpha fallback");
   }
+}
+
+void SmoothTrajectoryNode::TruckPoseFarCallback(
+    const geometry_msgs::Quaternion::ConstPtr& msg) {
+  // 卡车远点（x/y 有效且为 base 系坐标，w 不使用）
+  const bool first_frame = !unload_far_valid_;
+  unload_far_x_ = msg->x;
+  unload_far_y_ = msg->y;
+  unload_far_valid_ = true;
+
+  // 远点到达后，若近点已知则用连线方向刷新卡车航向
+  if (truck_pose_valid_) {
+    RecomputeTruckYaw();
+  }
+
+  // 仅首次到达打印一次（该话题高频发布，避免每帧刷屏）
+  if (first_frame) {
+    ROS_INFO("[smooth_traj] first /truck_center_unloadpoint_2: (%.2f, %.2f) m "
+             "(yaw source -> %s, yaw_base=%.2f deg)",
+             unload_far_x_, unload_far_y_,
+             truck_yaw_from_line_ ? "near->far line" : "RTK alpha fallback",
+             Rad2Deg(truck_yaw_rad_));
+  }
+}
+
+void SmoothTrajectoryNode::TruckRtkHeadingCallback(
+    const geometry_msgs::Quaternion::ConstPtr& msg) {
+  // /truck_center_point：四元数，w = 卡车 RTK 航向角 α (deg, 北0顺时针)
+  truck_rtk_heading_deg_ = msg->w;
+  rtk_heading_valid_ = true;
+  if (truck_pose_valid_) RecomputeTruckYaw();
+}
+
+/// 重算卡车航向：优先「近点→远点」连线方向，远点无效/两点重合时回退 RTK α。
+/// 具体数学下沉到工具层 ComputeTruckHeadingBetaDeg（纯 C++、可离线单测），与 dump 一致。
+void SmoothTrajectoryNode::RecomputeTruckYaw() {
+  bool from_line = false;
+  const double beta_deg = ComputeTruckHeadingBetaDeg(
+      truck_center_x_, truck_center_y_,
+      unload_far_x_, unload_far_y_,
+      unload_far_valid_, truck_rtk_heading_deg_, &from_line);
+  truck_yaw_from_line_ = from_line;
+  truck_yaw_rad_ = Deg2Rad(beta_deg);
+
+  // 对比打印：RTK 航向角换算 β 与 近→远连线 β，便于人工核对两种算法一致性
+  auto norm360 = [](double d) {
+    d = std::fmod(d, 360.0);
+    if (d < 0.0) d += 360.0;
+    return d;
+  };
+  const double beta_rtk = norm360(360.0 - truck_rtk_heading_deg_);
+  double beta_line = -1.0;
+  bool line_ok = false;
+  if (unload_far_valid_) {
+    const double dx = unload_far_x_ - truck_center_x_;
+    const double dy = unload_far_y_ - truck_center_y_;
+    if (std::abs(dx) > 1e-6 || std::abs(dy) > 1e-6) {
+      beta_line = norm360(Rad2Deg(std::atan2(dy, dx)));
+      line_ok = true;
+    }
+  }
+  double diff = -1.0;
+  if (line_ok && rtk_heading_valid_) {
+    diff = std::fabs(beta_rtk - beta_line);
+    if (diff > 180.0) diff = 360.0 - diff;
+  }
+  ROS_INFO_THROTTLE(2.0,
+      "[smooth_traj][heading对比] RTK β=%.1f°(α=%.1f valid=%d) | 连线 β=%.1f°(ok=%d) "
+      "| 差=%.1f° | 采用 β=%.1f°(%s)",
+      beta_rtk, truck_rtk_heading_deg_, static_cast<int>(rtk_heading_valid_),
+      line_ok ? beta_line : -1.0, static_cast<int>(line_ok),
+      diff >= 0.0 ? diff : -1.0, beta_deg, from_line ? "连线" : "RTK");
 }
 
 /// /Sys_SeqAction (std_msgs/Float64): data==6.0 激活抹平；其余值停止/复位
