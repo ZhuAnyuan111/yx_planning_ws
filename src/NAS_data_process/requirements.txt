@@ -1,0 +1,5 @@
+PySide6-Essentials
+opencv-python
+h5py
+numpy
+pyinstaller

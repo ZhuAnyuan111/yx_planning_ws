@@ -1,0 +1,10 @@
+float64 lf_accx
+float64 lf_accy
+float64 lf_wz
+float64 hf_accx
+float64 hf_accy
+float64 hf_wz
+float64 lf_yaw_rate
+float64 dt
+float64 lf_roll
+float64 lf_pitch

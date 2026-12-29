@@ -1,0 +1,11 @@
+Header header
+uint16 mode_id
+float64 pos_roll
+float64 pos_pitch
+float64 pos_yaw
+float64 pos_x
+float64 pos_y
+float64 pos_z
+float64 acc_x
+float64 acc_y
+float64 acc_z

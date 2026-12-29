@@ -1,0 +1,11 @@
+infinite 0 0.8
+defectA 0 1.0
+B1 0 1.3
+batchV 0 1.5
+batchIII 0 1.7
+batchIV 0 1.7
+batchII 0 1.9
+longedge 0 2.3
+regress 0 4.4
+risk_probe 0 7.0
+realcond 1 15.0

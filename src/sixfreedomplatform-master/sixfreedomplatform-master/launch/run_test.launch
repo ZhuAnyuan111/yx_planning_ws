@@ -1,0 +1,11 @@
+<launch>
+
+     <node pkg="base_imu_transfer_mode1" type="topic_pub.py" name="imu_sin_gen" output="screen" args="--python3">
+        <rosparam command="load" file="$(find base_imu_transfer_mode1)/config/topic_pub_params.yaml"/>
+    </node> 
+
+    <node pkg="base_imu_transfer_mode1" type="base_imu_transfer_mode1" name="base_imu_transfer_mode1" output="screen">
+        <rosparam command ="load" file="$(find base_imu_transfer_mode1)/config/params.yaml" />
+    </node>
+    
+</launch>

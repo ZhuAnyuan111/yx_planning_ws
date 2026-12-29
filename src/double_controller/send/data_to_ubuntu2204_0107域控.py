@@ -1,0 +1,628 @@
+#!/usr/bin/env python
+# -*- coding: utf-8 -*-
+
+'''
+项目                   修改人     修改日期       改动
+无人挖机——数采节点      wuql17     2025/08/29    开发基于按键信号的激光雷达点云、两个相机图像、挖掘机状态数据的数采节点
+无人挖机——数采节点      wuql17     2025/09/01    修改按键信号的处理逻辑:0(关闭); 1(状态检测通过,开始采集数据); 2(状态检测不通过,不开始采集数据,并给出提示)；添加摄像头状态检测
+无人挖机——数采节点      wuql17     2025/09/05    修改U盘路径检测逻辑，在按键面板按下按键后，再检测U盘路径，不在刚启动时检测U盘路径
+无人挖机——数采节点      wuql17     2025/09/09    将检测到的U盘路径通过ros发送给其他节点
+无人挖机——数采节点      wuql17     2025/11/11    将拉流的摄像头数据及时间戳实时发送给redis，作为ACT的数据输入【已测试】 
+无人挖机——数采节点      wuql17     2025/11/11pm  将状态数据及时间戳实时发送给redis，作为ACT的数据输入【已测试】  
+无人挖机——数采节点      wuql17     2025/11/14    将灰度图resize之后实时发送给redis，作为ACT的数据输入【已测试,4数据硬盘写入 + 4数据发送到 redis】
+无人挖机——数采节点      wuql17     2025/11/20    删除根据信号进行硬盘保存，将两个摄像头数据实时发送给NAS；最后通过event清理进程【已测试,2cam发送到NAS + 4数据发送到 redis】
+无人挖机——数采节点      wuql17     2025/11/25    修复摄像头数据发送到NAS丢帧问题【已测试】
+无人挖机——双域控通信    wuql17     2026/01/06    基于data_to_NAS_and_redis.py，将输入数据发送到大脑域控，大脑域控将数据存到redis,实现双域控通信
+
+
+
+  
+
+
+'''
+
+import rospy
+import subprocess
+import signal
+import os
+import datetime
+import time
+import pytz
+import cv2
+from std_msgs.msg import Int8
+from multiprocessing import Process, Event, Queue 
+import base64
+import json
+import redis
+import numpy as np 
+import requests 
+import threading
+from collections import deque
+
+# 追加接口消息类型导入
+from std_msgs.msg import Float32
+try:
+    from interfaces.msg import JointAngles, rtk_cgi610
+except ImportError:
+    # 若接口包名不同可在此调整
+    rospy.logwarn("无法导入 interfaces.msg (JointAngles, rtk_cgi610)，请确认消息包已编译。")
+
+# 订阅 GridMap
+from grid_map_msgs.msg import GridMap as GridMapMsg  # 延迟导入以避免未安装时报错
+
+# --- 新增：状态数据相关的全局变量 ---
+stream_redis = None
+gray_redis = None
+redis_list_stream = None
+redis_stream_trim_len = 20
+frame_counter_stream = 0
+last_joints_angles_msg = None
+last_swivel_angle_msg = None
+last_rtk_stamp = None
+last_stream_reconnect_ts = 0.0
+
+redis_list_graymap = None
+redis_gray_trim_len = 20
+_last_gray_redis_reconnect_ts = 0.0
+
+# 解析后的 Redis 基本参数
+_parsed_redis_host = None
+_parsed_redis_port = None
+_parsed_redis_db = None
+
+# 新增：统一退出事件
+shutdown_event = Event()
+# STATE_NAS_URL   = "http://192.168.1.240:8082/state_data"
+# GRIDMAP_NAS_URL = "http://192.168.1.240:8082/gridmap_data"
+STATE_NAS_URL   = "http://192.168.1.120:8082/state_data"
+GRIDMAP_NAS_URL = "http://192.168.1.120:8082/gridmap_data"
+
+def round5(val):
+    try:
+        return round(float(val), 5)
+    except Exception:
+        return val
+
+def connect_stream_redis(host, port, db):
+    global stream_redis
+    try:
+        client = redis.Redis(host=host, port=port, db=db, socket_timeout=1.5)
+        client.ping()
+        rospy.loginfo(f"[stream] 已连接 Redis {host}:{port} db={db}")
+        stream_redis = client
+    except Exception as e:
+        stream_redis = None
+        rospy.logwarn(f"[stream] 连接 Redis 失败: {e}")
+
+def connect_gray_redis(host, port, db):
+    global gray_redis
+    try:
+        client = redis.Redis(host=host, port=port, db=db, socket_timeout=1.5)
+        client.ping()
+        rospy.loginfo(f"[graymap] 已连接 Redis {host}:{port} db={db}")
+        gray_redis = client
+    except Exception as e:
+        gray_redis = None
+        rospy.logwarn(f"[graymap] 连接 Redis 失败: {e}")
+
+
+# 状态话题回调
+def joints_angles_callback(msg):
+    global last_joints_angles_msg
+    last_joints_angles_msg = msg
+
+def swivel_angle_callback(msg):
+    global last_swivel_angle_msg
+    last_swivel_angle_msg = msg
+
+# def rtk_callback(msg):
+#     global frame_counter_stream, stream_redis, last_joints_angles_msg, last_swivel_angle_msg
+#     global redis_list_stream, redis_stream_trim_len, last_stream_reconnect_ts, last_rtk_stamp
+#     last_rtk_stamp = msg.header.stamp.to_sec()
+
+#     # 尝试重连
+#     now = time.time()
+#     if stream_redis is None and (now - last_stream_reconnect_ts) > 2.0:
+#         last_stream_reconnect_ts = now
+#         # 使用已解析的 redis_host/redis_port/redis_db 全局参数（在 controller_node 中设置）
+#         connect_stream_redis(_parsed_redis_host, _parsed_redis_port, _parsed_redis_db)
+
+#     if stream_redis is None:
+#         return  # 未连接 Redis 时直接返回
+
+#     # 组装 JSON（参考 C++：frameN, timestamp 作为键；这里简化只保留需要的三个话题数据）
+#     frame_key = f"frame{frame_counter_stream}, {last_rtk_stamp}"
+#     payload = {}
+#     if last_joints_angles_msg:
+#         payload["joints_angles"] = {
+#             "boom": round5(last_joints_angles_msg.joint_boom),
+#             "arm": round5(last_joints_angles_msg.joint_arm),
+#             "bucket": round5(last_joints_angles_msg.joint_bucket)
+#         }
+#     else:
+#         payload["joints_angles"] = None
+#     if last_swivel_angle_msg:
+#         payload["swivel_angle"] = {"data": round5(last_swivel_angle_msg.data)}
+#     else:
+#         payload["swivel_angle"] = None
+#     # 可选：附带 RTK 原始时间戳（毫秒）
+#     payload["rtk_stamp_ms"] = int(msg.header.stamp.to_sec() * 1000)
+#     # 若 rtk 消息包含经纬度等字段，可尝试添加（防止属性不存在）
+#     for attr in ["lat", "lon", "height"]:
+#         if hasattr(msg, attr):
+#             payload.setdefault("rtk", {})[attr] = round5(getattr(msg, attr))
+#     frame_obj = {frame_key: payload}
+#     try:
+#         stream_redis.rpush(redis_list_stream, json.dumps(frame_obj))
+#         stream_redis.ltrim(redis_list_stream, -redis_stream_trim_len, -1)
+#         frame_counter_stream += 1
+#         # if frame_counter_stream % 100 == 0:
+#         #     rospy.loginfo(f"[stream] 已推送 {frame_counter_stream} 帧到 Redis {redis_list_stream}")
+#     except Exception as e:
+#         rospy.logwarn_throttle(5.0, f"[stream] 推送状态数据失败: {e}")
+#         stream_redis = None
+
+def rtk_callback(msg):
+    global frame_counter_stream, last_joints_angles_msg, last_swivel_angle_msg
+    global last_rtk_stamp
+    last_rtk_stamp = msg.header.stamp.to_sec()
+
+    frame_key = f"frame{frame_counter_stream}, {last_rtk_stamp}"
+    payload = {}
+    if last_joints_angles_msg:
+        payload["joints_angles"] = {
+            "boom": round5(last_joints_angles_msg.joint_boom),
+            "arm": round5(last_joints_angles_msg.joint_arm),
+            "bucket": round5(last_joints_angles_msg.joint_bucket)
+        }
+    else:
+        payload["joints_angles"] = None
+    if last_swivel_angle_msg:
+        payload["swivel_angle"] = {"data": round5(last_swivel_angle_msg.data)}
+    else:
+        payload["swivel_angle"] = None
+
+    payload["rtk_stamp_ms"] = int(msg.header.stamp.to_sec() * 1000)
+    for attr in ["lat", "lon", "height"]:
+        if hasattr(msg, attr):
+            payload.setdefault("rtk", {})[attr] = round5(getattr(msg, attr))
+
+    frame_obj = {frame_key: payload}
+
+    try:
+        r = requests.post(
+            STATE_NAS_URL,
+            data=json.dumps(frame_obj),
+            headers={"Content-Type": "application/json"},
+            timeout=0.8,
+        )
+        if r.status_code == 200:
+            frame_counter_stream += 1
+        else:
+            rospy.logwarn_throttle(5.0, f"[state] NAS 返回码 {r.status_code}")
+    except Exception as e:
+        rospy.logwarn_throttle(5.0, f"[state] 发送状态数据到 NAS 失败: {e}")
+
+def gridmap_to_gray_and_send(msg):
+    """
+    从 GridMap 消息里取 'grayscale' 层，生成 640x360 灰度图并推送 Redis。
+    兼容两种 data 形式：
+      A) 扁平 float32 数组（标准 grid_map_msgs/GridMap）
+      B) 每层一个 Float32MultiArray（非标准发布方式）
+    """
+    global gray_redis, _last_gray_redis_reconnect_ts
+
+    # 读取基础尺寸 (根据 length 与 resolution 推算列行；GridMap 行列顺序：size.x() = cols, size.y() = rows)
+    try:
+        res = float(msg.info.resolution)
+        length_x = float(msg.info.length_x)
+        length_y = float(msg.info.length_y)
+        cols_est = int(round(length_x / res))
+        rows_est = int(round(length_y / res))
+    except Exception:
+        rospy.logwarn_throttle(5.0, "[graymap] 解析 info 失败。")
+        return
+    if rows_est <= 0 or cols_est <= 0:
+        return
+
+    # 找 grayscale 层索引
+    try:
+        layer_idx = msg.layers.index("grayscale")
+    except ValueError:
+        rospy.logwarn_throttle(5.0, "[graymap] 未找到 grayscale 层。")
+        return
+
+    # 判断 data 结构
+    is_multi_array_layers = False
+    if len(msg.data) > 0 and hasattr(msg.data[0], "data"):
+        # 每个元素看起来是 std_msgs/Float32MultiArray
+        is_multi_array_layers = True
+
+    # 提取该层数据
+    layer_data = None
+    if is_multi_array_layers:
+        # 情况 B：msg.data 是多个 Float32MultiArray —— 直接按层索引取
+        if layer_idx >= len(msg.data):
+            rospy.logwarn_throttle(5.0, "[graymap] Float32MultiArray 数量与 layers 不匹配。")
+            return
+        try:
+            layer_data_raw = msg.data[layer_idx].data
+            layer_data = list(layer_data_raw)
+            length = len(layer_data)
+        except Exception as e:
+            rospy.logwarn_throttle(5.0, f"[graymap] 读取 Float32MultiArray 层失败: {e}")
+            return
+    else:
+        # 情况 A：扁平数组，需要 dataSizes 做切片
+        if hasattr(msg, "dataSizes"):
+            data_sizes = list(msg.dataSizes)
+        elif hasattr(msg, "data_sizes"):
+            data_sizes = list(msg.data_sizes)
+        else:
+            data_sizes = None
+        if data_sizes is None:
+            # 尝试均分
+            if len(msg.layers) == 0 or len(msg.data) % len(msg.layers) != 0:
+                rospy.logwarn_throttle(5.0, "[graymap] 无 dataSizes 且无法均分。")
+                return
+            each = len(msg.data) // len(msg.layers)
+            data_sizes = [each] * len(msg.layers)
+        if layer_idx >= len(data_sizes):
+            rospy.logwarn_throttle(5.0, "[graymap] dataSizes 与 layers 不匹配。")
+            return
+        length = int(data_sizes[layer_idx])
+        offset = int(sum(data_sizes[:layer_idx]))
+        layer_data = msg.data[offset:offset + length]
+
+    # 尺寸一致性检查与容错
+    rows, cols = rows_est, cols_est
+    if rows * cols != length:
+        # 尝试平方/整除修正
+        s = int(round(np.sqrt(length)))
+        if s * s == length:
+            rows, cols = s, s
+        elif cols > 0 and length % cols == 0:
+            rows = length // cols
+        else:
+            # 退化：强制以 length 构造单行
+            rospy.logwarn_throttle(5.0, f"[graymap] 尺寸不匹配 rows*cols={rows*cols}, length={length}，使用单行显示。")
+            rows, cols = 1, length
+
+    # 构造矩阵
+    try:
+        arr = np.array(layer_data, dtype=np.float32)
+        arr = np.nan_to_num(arr, nan=0.0, posinf=255.0, neginf=0.0)
+        arr = np.clip(arr, 0.0, 255.0)
+        # GridMap 按列主存储（F-order）
+        gray = arr.reshape((rows, cols), order='F').astype(np.uint8)
+    except Exception as e:
+        rospy.logwarn_throttle(5.0, f"[graymap] 重建灰度矩阵失败(类型={type(layer_data[0]) if layer_data else 'None'}): {e}")
+        return
+
+    # 缩放到 360x360，贴到 640x360
+    try:
+        gray360 = cv2.resize(gray, (360, 360), interpolation=cv2.INTER_NEAREST)
+    except Exception as e:
+        rospy.logwarn_throttle(5.0, f"[graymap] resize 失败: {e}")
+        return
+    canvas = np.zeros((360, 640), dtype=np.uint8)
+    x0 = (640 - 360) // 2
+    canvas[:, x0:x0 + 360] = gray360
+
+    # 编码
+    try:
+        ok, buf = cv2.imencode(".jpg", canvas, [int(cv2.IMWRITE_JPEG_QUALITY), 90])
+        if not ok:
+            rospy.logwarn_throttle(5.0, "[graymap] JPEG 编码失败。")
+            return
+        b64 = base64.b64encode(buf).decode("ascii")
+        ts_ms = int(msg.info.header.stamp.to_sec() * 1000)
+        payload = {"ts": ts_ms, "w": 640, "h": 360, "format": "jpeg_base64", "data": b64}
+    except Exception as e:
+        rospy.logwarn_throttle(5.0, f"[graymap] JPEG/base64 失败: {e}")
+        return
+
+    # # Redis 自动重连
+    # now = time.time()
+    # if gray_redis is None and (now - _last_gray_redis_reconnect_ts) > 2.0:
+    #     _last_gray_redis_reconnect_ts = now
+    #     connect_gray_redis(_parsed_redis_host, _parsed_redis_port, _parsed_redis_db)
+    # if gray_redis is None:
+    #     return
+    # try:
+    #     gray_redis.rpush(redis_list_graymap, json.dumps(payload))
+    #     gray_redis.ltrim(redis_list_graymap, -redis_gray_trim_len, -1)
+    # except Exception as e:
+    #     rospy.logwarn_throttle(5.0, f"[graymap] Redis 推送失败: {e}")
+    #     gray_redis = None
+    
+    # 发送到 NAS
+    try:
+        r = requests.post(
+            GRIDMAP_NAS_URL,
+            data=json.dumps(payload),
+            headers={"Content-Type": "application/json"},
+            timeout=0.8,
+        )
+        if r.status_code != 200:
+            rospy.logwarn_throttle(5.0, f"[graymap] NAS 返回码 {r.status_code}")
+    except Exception as e:
+        rospy.logwarn_throttle(5.0, f"[graymap] 发送灰度图到 NAS 失败: {e}")
+
+
+def gridmap_msg_callback(msg):
+    try:
+        gridmap_to_gray_and_send(msg)
+    except Exception as e:
+        rospy.logwarn_throttle(5.0, f"[graymap] 回调异常: {e}")
+
+# 摄像头进程：内部双线程
+def camera_process(cam_index,
+                   redis_host, redis_port, redis_db,
+                   redis_list_key, redis_trim_len,
+                   nas_url,
+                   jpeg_quality=90,
+                   resize=(640, 360),
+                   http_timeout=0.8,
+                   queue_max=200,
+                   exit_event=None):
+    q = deque()
+    q_lock = threading.Lock()
+    q_cv = threading.Condition(q_lock)
+    stop_flag = False
+
+    session = requests.Session()
+    session.headers.update({"Content-Type": "application/json"})
+    # redis_client = None
+    # last_redis_reconnect = 0.0
+
+    # def reconnect_redis():
+    #     nonlocal redis_client, last_redis_reconnect
+    #     try:
+    #         c = redis.Redis(host=redis_host, port=redis_port, db=redis_db, socket_timeout=0.8)
+    #         c.ping()
+    #         redis_client = c
+    #     except Exception:
+    #         redis_client = None
+    #     last_redis_reconnect = time.time()
+
+    # reconnect_redis()
+
+    cap_lock = threading.Lock()
+    cap = cv2.VideoCapture(cam_index)
+    if not cap.isOpened():
+        print(f"[Camera {cam_index}] 打开失败，退出。", flush=True)
+        return
+    # print(f"[Camera {cam_index}] 进程启动 -> Redis:{redis_list_key} NAS:{nas_url}", flush=True)
+    print(f"[Camera {cam_index}] 进程启动 -> NAS:{nas_url}", flush=True)
+
+
+    def capture_loop():
+        print(f"[Camera {cam_index}] capture thread started", flush=True)
+        backoff = 0.05
+        nonlocal cap
+        while not stop_flag and (exit_event is None or not exit_event.is_set()):
+            with cap_lock:
+                ret, frame = cap.read()
+            if not ret or frame is None:
+                time.sleep(backoff)
+                with cap_lock:
+                    cap.release()
+                    cap = cv2.VideoCapture(cam_index)
+                backoff = min(backoff * 1.5, 0.5)
+                continue
+            backoff = 0.02
+            if resize:
+                try:
+                    frame = cv2.resize(frame, resize)
+                except Exception:
+                    pass
+            ok, buf = cv2.imencode(".jpg", frame, [int(cv2.IMWRITE_JPEG_QUALITY), int(jpeg_quality)])
+            if not ok:
+                time.sleep(0.005)
+                continue
+            ts_ms_int = int(time.time() * 1000)
+            ts_ms_str = str(ts_ms_int)
+            h, w = frame.shape[:2]
+            b64 = base64.b64encode(buf).decode("ascii")
+            # 构造 Redis 与 NAS payload（Redis 预先序列化，NAS body JSON）
+            redis_payload = json.dumps({
+                "ts": ts_ms_int,
+                "w": w,
+                "h": h,
+                "format": "jpeg_base64",
+                "data": b64
+            })
+            nas_body = json.dumps({
+                ts_ms_str: {
+                    "format": "jpg",
+                    "channels": 3,
+                    "width": w,
+                    "height": h,
+                    "data_base64": b64
+                }
+            }, ensure_ascii=False)
+
+            with q_cv:
+                if len(q) >= queue_max:
+                    q.popleft()  # 丢最旧
+                q.append((redis_payload, nas_body))
+                q_cv.notify()
+            # 无额外 sleep，最大化采集频率
+        print(f"[Camera {cam_index}] capture thread stopped", flush=True)
+
+    def sender_loop():
+        print(f"[Camera {cam_index}] sender thread started", flush=True)
+        # nonlocal redis_client
+        while not stop_flag and (exit_event is None or not exit_event.is_set()):
+            with q_cv:
+                if not q:
+                    q_cv.wait(timeout=0.3)
+                    if not q or stop_flag or (exit_event and exit_event.is_set()):
+                        continue
+                redis_payload, nas_body = q[0]  # # redis_payload 保留但不再发送到 Redis 
+            # # Redis 重连
+            # now = time.time()
+            # if (redis_client is None) and (now - last_redis_reconnect > 2.0):
+            #     reconnect_redis()
+
+            # redis_ok = True
+            # if redis_client is not None:
+            #     try:
+            #         pipe = redis_client.pipeline(transaction=False)
+            #         pipe.rpush(redis_list_key, redis_payload)
+            #         pipe.ltrim(redis_list_key, -redis_trim_len, -1)
+            #         pipe.execute()
+            #     except Exception:
+            #         redis_ok = False
+            #         redis_client = None
+            # else:
+            #     redis_ok = False
+
+            nas_ok = False
+            try:
+                r = session.post(nas_url, data=nas_body, timeout=http_timeout)
+                if r.status_code == 200:
+                    nas_ok = True
+            except requests.RequestException as e:
+                print(f"[Camera {cam_index}] NAS异常: {e}")
+                nas_ok = False
+
+            # 成功条件：NAS成功；
+            if nas_ok:
+                with q_cv:
+                    if q and q[0][0] == redis_payload:
+                        q.popleft()
+            # 降低占用
+            time.sleep(0.005)
+        print(f"[Camera {cam_index}] sender thread stopped", flush=True)
+
+    cap_th = threading.Thread(target=capture_loop, name=f"cam{cam_index}-cap", daemon=True)
+    send_th = threading.Thread(target=sender_loop, name=f"cam{cam_index}-send", daemon=True)
+    cap_th.start()
+    send_th.start()
+
+    # 等待退出事件
+    while exit_event is None or not exit_event.is_set():
+        time.sleep(0.2)
+
+    # 停止
+    stop_flag = True
+    with q_cv:
+        q_cv.notify_all()
+    cap_th.join(timeout=2)
+    send_th.join(timeout=2)
+    try:
+        with cap_lock:
+            cap.release()
+    except Exception:
+        pass
+    try:
+        session.close()
+    except Exception:
+        pass
+    print(f"[Camera {cam_index}] process exit", flush=True)
+
+
+# ---- 主节点 ----
+def main():
+    rospy.init_node("data_capture_to_Ubuntu.04", anonymous=True)
+    # 注册 SIGINT，用 Ctrl+C 触发退出
+    def _sigint_handler(signum, frame):
+        rospy.loginfo("收到 SIGINT，开始退出...")
+        shutdown_event.set()
+        rospy.signal_shutdown("Ctrl+C")
+    signal.signal(signal.SIGINT, _sigint_handler)
+
+    # 参数
+    redis_host_param = rospy.get_param("~redis_host", "tcp://127.0.0.1:6379")
+    redis_port_param = int(rospy.get_param("~redis_port", 6379))
+    redis_db = int(rospy.get_param("~redis_db", 0))
+    cam0_list = rospy.get_param("~redis_list_camera0", "excavator_data_camera0")
+    cam1_list = rospy.get_param("~redis_list_camera1", "excavator_data_camera1")
+    cam_trim = int(rospy.get_param("~redis_trim_len", 20))
+    # 队列长度 + 编码质量 + HTTP 超时
+    cam_queue_len = int(rospy.get_param("~redis_cam_queue_len", 200))
+    jpeg_quality = int(rospy.get_param("~jpeg_quality", 90))
+    http_timeout = float(rospy.get_param("~http_timeout", 0.8))
+    global redis_list_stream, redis_stream_trim_len, redis_list_graymap, redis_gray_trim_len
+    redis_list_stream = rospy.get_param("~redis_list_stream", "excavator_data_stream")
+    redis_stream_trim_len = int(rospy.get_param("~redis_stream_trim_len", 20))
+    redis_list_graymap = rospy.get_param("~redis_list_graymap", "excavator_data_graymap")
+    redis_gray_trim_len = int(rospy.get_param("~redis_gray_trim_len", 20))
+
+    # 解析 host
+    if isinstance(redis_host_param, str) and redis_host_param.startswith("tcp://"):
+        host_port = redis_host_param[len("tcp://"):]
+        if ":" in host_port:
+            h, p = host_port.split(":", 1)
+            redis_host = h
+            try:
+                redis_port = int(p)
+            except ValueError:
+                redis_port = redis_port_param
+        else:
+            redis_host = host_port
+            redis_port = redis_port_param
+    else:
+        redis_host = str(redis_host_param)
+        redis_port = redis_port_param
+
+    global _parsed_redis_host, _parsed_redis_port, _parsed_redis_db
+    _parsed_redis_host = redis_host
+    _parsed_redis_port = redis_port
+    _parsed_redis_db = redis_db
+
+    # # 连接状态/灰度 Redis
+    # connect_stream_redis(_parsed_redis_host, _parsed_redis_port, _parsed_redis_db)
+    # connect_gray_redis(_parsed_redis_host, _parsed_redis_port, _parsed_redis_db)
+
+    # 订阅状态与灰度
+    rospy.Subscriber("/joints_angles", JointAngles, joints_angles_callback, queue_size=10)
+    rospy.Subscriber("/swivel_angle", Float32, swivel_angle_callback, queue_size=10)
+    rospy.Subscriber("/rtk_can_msg", rtk_cgi610, rtk_callback, queue_size=50)
+    rospy.Subscriber("/excavation_gridmap", GridMapMsg, gridmap_msg_callback, queue_size=3)
+
+    # 启动两个摄像头子进程
+    # nas_cam0 = "http://192.168.1.240:8082/camera0_data"
+    # nas_cam1 = "http://192.168.1.240:8082/camera1_data"
+    nas_cam0 = "http://192.168.1.120:8082/camera0_data"
+    nas_cam1 = "http://192.168.1.120:8082/camera1_data"
+    
+    p0 = Process(target=camera_process,
+                 args=(0, redis_host, redis_port, redis_db,
+                       cam0_list, cam_trim,
+                       nas_cam0, jpeg_quality, (640, 360),
+                       http_timeout, cam_queue_len, shutdown_event))
+    p1 = Process(target=camera_process,
+                 args=(1, redis_host, redis_port, redis_db,
+                       cam1_list, cam_trim,
+                       nas_cam1, jpeg_quality, (640, 360),
+                       http_timeout, cam_queue_len, shutdown_event))
+    p0.start()
+    p1.start()
+    rospy.loginfo("摄像头进程已启动（无U盘/无开关/实时发送到ubuntu22.04域控）。")
+
+
+    def _shutdown():
+        rospy.loginfo("主进程开始关闭，通知子进程退出...")
+        shutdown_event.set()
+        for p in (p0, p1):
+            try:
+                p.join(timeout=2)
+                if p.is_alive():
+                    rospy.logwarn(f"进程 {p.pid} 未及时退出，执行 terminate()")
+                    p.terminate()
+                    p.join(timeout=1)
+                if p.is_alive():
+                    rospy.logwarn(f"进程 {p.pid} 仍存活，执行 kill()")
+                    p.kill()
+            except Exception:
+                pass
+        rospy.loginfo("清理完成。")
+
+    rospy.on_shutdown(_shutdown)
+    rospy.spin()
+
+if __name__ == "__main__":
+    main()

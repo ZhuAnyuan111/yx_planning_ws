@@ -1,0 +1,11 @@
+<launch>
+  <!-- 极简轨迹执行节点: /Sys_SCo_Traj -> /fused_controller_joystick_topic -->
+  <arg name="config" default="$(find simple_traj_exec)/config/simple_exec.yaml"/>
+  <arg name="require_enable" default="true"/>
+
+  <node pkg="simple_traj_exec" type="simple_exec_node_main.py"
+        name="simple_traj_exec_node" output="screen">
+    <rosparam command="load" file="$(arg config)"/>
+    <param name="require_enable" value="$(arg require_enable)"/>
+  </node>
+</launch>

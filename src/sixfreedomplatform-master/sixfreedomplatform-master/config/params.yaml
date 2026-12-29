@@ -1,0 +1,32 @@
+# washout_params.yaml - 洗出算法全参数配置文件
+# imu_processor_mode1:
+  #================= 工作模式配置 =================#
+mode_id_: 1    # 运行模式选择 [0:直通模式, 1:洗出模式]
+#=============== 信号处理参数配置 ================#
+## 低通滤波器参数（处理倾斜/旋转的低频分量）
+lpf_alpha: 0.35    # 低通滤波系数 (0.01-0.5)
+## 高通滤波器参数（处理振动的高频分量）
+hpf_alpha: 0.85    # 高通滤波系数 (0.7-0.99)
+## 滑动平均滤波器参数（平滑信号）
+ma_window_size: 10    # 滑动平均窗口大小(个)
+#=============== 运动映射参数配置 ================#
+tilt_gain: 0.15   # 倾斜协调增益 (0.05-0.5)
+vib_gain: 0.1     # 振动增益 (0.01-0.3)
+#=============== 安全限制参数配置 ================#
+max_yaw: 15     # 最大偏航角限制() (约20度),platform limits
+stop_threshold: 1.5  # 运动停止(should reset)阈值(deg/s),judge if should reset
+reset_acceleration: 1.5  # 复位加速度阈值(deg/s^2),T_curve
+reset_deceleration: 1.5  # 复位减速度阈值(deg/s^2),T_curve
+deadzone_ratio: 0.85 # 减速区间比例,mapping时减速区间比例
+reset_deadzone: 0.01 # 复位死区大小(deg),判断是否复位结束
+MAX_YAW_RESET_RATE: 2.0  # 复位最大速度(deg/s)
+MAX_RESET_TIME_BASE: 15.0  # 复位最大时间(s)
+yaw_mapping_ratio: 0.8 # 偏航映射比例,运动映射时速度比例
+S_reset_totalT_coff: 1 # 复位时间系数
+yaw_reset_type: S # 复位类型,T:T型速度规划; Q:五次多项式; S:S型速度规划
+initial_reset_time: 2.0 # 初始复位时间(s)
+MAX_YAW_RESET_ACCEL: 2.0 # 复位最大加速度(deg/s^2)
+MAX_JERK: 1 # 最大加速度变化率(deg/s^3)
+hyst_lower_thresh: 0.3 # 阈值下限
+hyst_upper_thresh: 0.3 # 阈值上限
+hyst_smooth_factor: 0.5 # 平滑因子

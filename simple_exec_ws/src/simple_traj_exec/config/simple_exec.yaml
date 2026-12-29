@@ -1,0 +1,62 @@
+# simple_traj_exec 默认参数
+# 曲线来源：旧 action_fused_node 实机验证过的插值表。
+# curve_output 为 0~2000 原始刻度（1000=中位/零输出），节点内部统一减 1000。
+# 所有曲线必须单调递增的 curve_input，且 input/output 长度一致。
+
+loop_rate: 50.0            # Hz, 主控制循环
+traj_timeout: 0.5          # s, /Sys_SCo_Traj 断流门控, 超时四轴清零
+feedback_timeout: 0.5      # s, /joints_angle 与 /heading2swing_topic 断流门控
+require_enable: true       # true: 必须 /Mpc_Switch == true 才输出
+output_limit: 1000.0       # 手柄输出限幅 ±
+
+# 齿尖离地高度测量（/bucket_terrain_delta_position, /bucket_real_position）
+terrain_window: 0.2        # m, 齿尖XY邻域半径, 取该窗口内有效栅格高程均值
+# 注: base_height(默认2.7) 与 gridmap_height_err(默认0.0) 沿用旧节点全局参数
+#     /base_height 与 /gridmap_height_err, 由上游参数服务器提供, 此处不重复定义。
+
+joints:
+  swing:
+    # 对称曲线, 由旧节点 4 阶段 gentle_swing 幅值表镜像展开:
+    # |err| [0,1,3,5,25,30,45,90,180] -> [0,0,200,450,600,750,900,1000,1000]
+    curve_input:  [-180, -90, -45, -30, -25, -5, -3, -1, 0, 1, 3, 5, 25, 30, 45, 90, 180]
+    curve_output: [0, 0, 100, 250, 400, 550, 800, 1000, 1000, 1000, 1200, 1450, 1600, 1750, 1900, 2000, 2000]
+    deadband: 0.5          # deg
+    rate_up: 1000.0        # deg/s (1000 ≈ 不限制)
+    rate_down: 1000.0
+    ki: 6.0                # 旧节点 2 阶段回转积分增益, 破液压死区
+    i_limit: 250.0
+    i_reset_threshold: 15.0
+
+  boom:
+    # 旧节点 4 阶段动臂表; 注意 0 误差处输出 1500(+500) 为重力保持偏置,
+    # 若执行器无此需求可将 1500 改为 1000 并整体对称化。
+    curve_input:  [-20, -15, -5, -3, 0, 10, 15, 20]
+    curve_output: [400, 500, 600, 800, 1500, 1900, 2000, 2000]
+    deadband: 0.3
+    rate_up: 1000.0
+    rate_down: 1000.0
+    ki: 0.0                # 关闭积分
+    i_limit: 200.0
+    i_reset_threshold: 5.0
+
+  arm:
+    # 旧节点 4 阶段斗杆表（非对称: 中位 1220, 伸出方向增益更大）
+    curve_input:  [-15, -10, -5, 0, 5, 10, 15]
+    curve_output: [800, 800, 800, 1220, 1600, 1700, 1800]
+    deadband: 0.3
+    rate_up: 1000.0
+    rate_down: 1000.0
+    ki: 0.0
+    i_limit: 200.0
+    i_reset_threshold: 5.0
+
+  bucket:
+    # 旧节点 2 阶段铲斗对称表
+    curve_input:  [-20, -15, -10, -5, -3, 0, 3, 5, 10, 15, 20]
+    curve_output: [0, 0, 300, 500, 800, 1000, 1200, 1600, 1700, 2000, 2000]
+    deadband: 0.3
+    rate_up: 1000.0
+    rate_down: 1000.0
+    ki: 0.0
+    i_limit: 400.0
+    i_reset_threshold: 50.0

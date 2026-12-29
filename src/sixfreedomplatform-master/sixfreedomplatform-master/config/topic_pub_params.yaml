@@ -1,0 +1,9 @@
+imu_sin_generator:
+  frequency: 100
+  roll:
+    amplitude: 0.5
+    frequency: 0.8
+    noise: 0.03
+  lin_acc_x:
+    amplitude: 3.0
+    frequency: 1.5
