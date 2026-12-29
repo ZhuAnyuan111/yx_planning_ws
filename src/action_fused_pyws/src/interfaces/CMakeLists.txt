@@ -73,6 +73,7 @@ find_package(catkin REQUIRED COMPONENTS
    imu_syd.msg
    calibration.msg
    translationXY.msg
+   BucketFillStatus.msg
  )
 
 ## Generate services in the 'srv' folder

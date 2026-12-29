@@ -1,0 +1,25 @@
+<launch>
+  <!-- 仅识别，不参与任何控制/轨迹 -->
+  <arg name="model_path" default="" />
+  <arg name="source_mode" default="gstreamer" />
+  <arg name="gstreamer_pipeline" default="" />
+  <!-- 共享内存图像源：与数采 camera0_pipeline 中 shmsink 支路一致 -->
+  <arg name="shm_socket_path" default="/tmp/cam0_vision" />
+  <arg name="shm_width" default="1280" />
+  <arg name="shm_height" default="720" />
+
+  <node pkg="bucket_fill_vision"
+        type="bucket_fill_vision_node.py"
+        name="bucket_fill_vision"
+        output="screen"
+        required="true">
+    <rosparam command="load"
+              file="$(find bucket_fill_vision)/config/bucket_fill_vision.yaml" />
+    <param name="model_path" value="$(arg model_path)" />
+    <param name="source_mode" value="$(arg source_mode)" />
+    <param name="gstreamer_pipeline" value="$(arg gstreamer_pipeline)" />
+    <param name="shm_socket_path" value="$(arg shm_socket_path)" />
+    <param name="shm_width" value="$(arg shm_width)" />
+    <param name="shm_height" value="$(arg shm_height)" />
+  </node>
+</launch>

@@ -1,0 +1,95 @@
+# ============================================================
+# 前视相机 + FK 几何引导的挖掘进度识别（仅识别，不参与控制）
+# ============================================================
+
+# ---- 图像源 ----
+# gstreamer：默认走数采 camera0_pipeline tee 分支的共享内存；
+# image_topic：离线回放。
+source_mode: gstreamer
+image_topic: /camera0/image_raw
+# 留空则自动使用 shm_socket_path/shm_width/shm_height 构造 shmsrc 管道。
+gstreamer_pipeline: ""
+shm_socket_path: /tmp/cam0_vision
+# 必须与数采 camera0_pipeline 中 shmsink 支路的分辨率一致。
+shm_width: 1280
+shm_height: 720
+camera_reconnect_sec: 2.0
+frame_timeout_sec: 0.6
+startup_grace_sec: 5.0
+
+# ---- 四分类 ONNX 分割模型 ----
+# 0=背景，1=斗体，2=物料（斗内+斗沿上料堆），3=斗沿。
+# 未提供模型时节点只发布无效状态。
+model_path: ""
+use_tensorrt: true
+use_cuda: true
+intra_op_num_threads: 2
+input_width: 256
+input_height: 256
+input_mean: [0.485, 0.456, 0.406]
+input_std: [0.229, 0.224, 0.225]
+
+# ---- 连杆几何（与 kinematics 包参数同源，单位 m）----
+link:
+  boom_pivot_x: 0.09
+  boom_pivot_y: 0.03
+  boom_pivot_z: 0.0
+  boom_length: 7.404
+  arm_length: 2.613
+  bucket_tooth_length: 2.194
+
+# ---- 铲斗刚体尺寸（占位默认值，部署前必须实测覆盖！）----
+# rear_*：斗口后沿中心相对铰接点在 (齿尖方向u, rot90(u)) 局部系的偏移；
+# interior_*：斗内参考点局部偏移；斗口法向由斗内指向斗口中心。
+bucket:
+  width: 1.2
+  rear_along: -0.15
+  rear_perp: 0.75
+  interior_along: 0.9
+  interior_perp: 0.25
+  depth: 0.9
+  roi_margin_ratio: 0.25
+
+# ---- 相机标定（fx=0 或 rotation 全 0 表示未标定，节点只发布无效状态）----
+# rotation 为上车系->相机系 3x3 行主序；translation 单位 m；
+# distortion = [k1, k2, p1, p2, k3]。用 scripts/calibrate_extrinsics.py 求解。
+camera:
+  fx: 0.0
+  fy: 0.0
+  cx: 0.0
+  cy: 0.0
+  rotation: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+  translation: [0.0, 0.0, 0.0]
+  distortion: [0.0, 0.0, 0.0, 0.0, 0.0]
+
+# ---- 几何门控 ----
+max_opening_angle_deg: 60.0
+min_depth_m: 0.3
+joints_timeout_sec: 0.5
+# FK 齿尖与 /RealBktPosXYZ 交叉校验（反馈缺失时自动跳过，不阻断识别）。
+fk_crosscheck_enable: true
+fk_tolerance_m: 0.2
+fk_mismatch_confirm_frames: 3
+
+# ---- 视觉门控与充满度计算 ----
+min_confidence: 0.65
+min_rim_ratio: 0.01
+min_opening_area_px: 120.0
+min_bucket_iou: 0.5
+min_image_std: 5.0
+min_image_mean: 8.0
+max_image_mean: 247.0
+material_weight: 0.9
+heap_weight: 0.5
+# 档位阈值：空<0.15 / 少<0.40 / 半<0.70 / 满<0.95 / 冒尖>=0.95（离线回放标定）。
+level_thresholds: [0.15, 0.40, 0.70, 0.95]
+
+# ---- 周期单调融合 ----
+jump_threshold: 0.4
+confirm_tolerance: 0.1
+dig_stage_value: 3.0
+
+# ---- 异步记录原始帧（训练数据采集用）；默认关闭，启用后建议仅记录挖掘阶段 ----
+record_enable: false
+record_only_dig: true
+record_dir: ""

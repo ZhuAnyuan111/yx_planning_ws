@@ -1,0 +1,18 @@
+<?xml version="1.0"?>
+<package format="2">
+  <name>bucket_fill_vision</name>
+  <version>0.1.0</version>
+  <description>FK-guided visual bucket fill-level recognition for excavator digging (recognition only, no control).</description>
+  <maintainer email="oem@todo.todo">oem</maintainer>
+  <license>TODO</license>
+
+  <buildtool_depend>catkin</buildtool_depend>
+  <depend>rospy</depend>
+  <depend>std_msgs</depend>
+  <depend>sensor_msgs</depend>
+  <depend>geometry_msgs</depend>
+  <exec_depend>cv_bridge</exec_depend>
+  <depend>interfaces</depend>
+
+  <export/>
+</package>

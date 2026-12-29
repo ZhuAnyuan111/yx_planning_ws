@@ -48,7 +48,10 @@
   <arg name="camera1_device" default="1" />
   <arg name="camera0_device_path" default="" />
   <arg name="camera1_device_path" default="" />
-  <arg name="camera0_pipeline" default="" />
+  <!-- camera0 主管道：存储支路（appsink 640x360）不变；tee 分流出 1280x720
+       共享内存支路供 bucket_fill_vision 视觉节点使用（纯识别，不影响数采）。
+       置空则回退节点内置默认管道（无视觉分流）。 -->
+  <arg name="camera0_pipeline" default="v4l2src device=/dev/video0 ! rawvideoparse format=4 width=1920 height=1080 ! videoconvert ! tee name=t t. ! queue ! videoscale ! video/x-raw,format=RGB,width=640,height=360 ! appsink name=sink drop=true sync=false max-buffers=1 t. ! queue leaky=downstream max-size-buffers=2 ! videoscale ! video/x-raw,format=RGB,width=1280,height=720 ! shmsink socket-path=/tmp/cam0_vision shm-size=20000000 wait-for-connection=false sync=false" />
   <arg name="camera1_pipeline" default="" />
   <arg name="resize" default="[640, 360]" />
   <arg name="jpeg_quality" default="90" />
