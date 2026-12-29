@@ -49,3 +49,24 @@ __pycache__/
 
 # 回归测试运行日志产物
 src/exca200_simulink/tests/.*_run.log
+
+# ROS bag 数据包与运行日志（大文件不入库）
+*.bag
+*.log
+src/dump_trajectory_planner/log/log1228.txt
+
+# Python 虚拟环境
+.venv/
+
+# 数采离线数据产物
+src/excavator_data_20260606_outputs_wql/
+
+# 临时探针编译产物
+probe_smooth_ik_tmp
+verify_heading_tmp
+verify_smooth_heading_tmp
+verify_smooth_realdata_tmp
+
+# 本地备份与个人文件
+src/action_fused_pyws/backup/
+2026年度绩效述职_朱安源.txt
