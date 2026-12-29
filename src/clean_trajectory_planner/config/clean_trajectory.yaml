@@ -7,9 +7,9 @@
 # 仅用其正运动学(FK)与几何/限位，反解条带起点 boom（无三级降级 IK）
 kinematics:
   # 连杆长度 (m)
-  boom_length: 6.987
-  arm_length: 2.797
-  bucket_tooth_length: 2.359
+  boom_length: 7.404
+  arm_length: 2.613
+  bucket_tooth_length: 2.194
   # 动臂销轴相对回转中心的偏置 (m)
   boom_pivot_x: 0.09
   boom_pivot_y: 0.03
@@ -20,7 +20,7 @@ kinematics:
   arm_joint_lower:  -150.0
   arm_joint_upper:     -30.0
   bucket_joint_lower: -135.0
-  bucket_joint_upper:   30.0
+  bucket_joint_upper:   20.0
 
 # ---- 清台区域与起点姿态 ----
 clean:
@@ -29,8 +29,8 @@ clean:
   # 清台目标地面相对高度 z 来源话题（geometry_msgs/Pose，取 position.y）
   ground_height_topic: /Sys_SCo_Traj
   # 中心线左右偏移（swing 度）：清台区域 = [front_lane-left, front_lane+right]
-  left_offset_deg: 20.0
-  right_offset_deg: 20.0
+  left_offset_deg: 30.0
+  right_offset_deg: 30.0
   # 条带间隔（swing 度，≈铲斗有效刮宽对应的回转角）
   strip_step_deg: 10.0
   # 遍历方向：由当前实时 swing 位置自动决定，从最近的区域边界开始
@@ -41,7 +41,7 @@ clean:
   start_bucket_deg: 0.0      # 起点铲斗关节角（固定 0°）
   # 内收终点「斗杆姿态角」(boom+arm, deg)：内收过程每帧由实测 boom 反推斗杆关节角，
   # 使斗杆绝对倾角恒定（非关节角！需标定到比起点姿态更"收"的值）
-  end_arm_attitude_deg: -60.0
+  end_arm_attitude_deg: -90.0
 
   # ---- boom 高度反解（一维二分）----
   boom_solve_tol_m: 0.01     # 齿尖高度收敛容差 (m)

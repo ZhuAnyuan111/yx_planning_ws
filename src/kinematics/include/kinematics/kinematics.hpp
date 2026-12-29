@@ -40,9 +40,9 @@ struct LinkGeometry {
   double boom_pivot_x = 0.09;
   double boom_pivot_y = 0.03;
   double boom_pivot_z = 0.0;
-  double boom_length = 6.987;
-  double arm_length = 2.797;
-  double bucket_tooth_length = 2.359;
+  double boom_length = 7.404;
+  double arm_length = 2.613;
+  double bucket_tooth_length = 2.194;
 };
 
 struct JointLimitsDeg {

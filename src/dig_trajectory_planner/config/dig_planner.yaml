@@ -73,6 +73,6 @@ postprocess:
 
 # ---------- 挖掘机尺寸参数 (m) ----------
 robot:
-  l_boom: 7.0
-  l_arm: 2.6
-  l_bucket: 2.06
+  l_boom: 7.404
+  l_arm: 2.613
+  l_bucket: 2.194
