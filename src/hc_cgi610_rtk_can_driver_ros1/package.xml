@@ -1,0 +1,17 @@
+<?xml version="1.0"?>
+<package format="2">
+  <name>hc_cgi610_rtk_can_driver_ros1</name>
+  <version>0.1.0</version>
+  <description>HC CGI-610 RTK CAN driver node (ROS1 thin shell over hc_cgi610_rtk_can_driver core; Blackboard + Adaptor architecture)</description>
+  <maintainer email="zhangmin@sany.com.cn">zhangmin</maintainer>
+  <license>TODO</license>
+
+  <buildtool_depend>catkin</buildtool_depend>
+
+  <depend>roscpp</depend>
+  <depend>std_msgs</depend>
+  <depend>interfaces</depend>
+
+  <export>
+  </export>
+</package>

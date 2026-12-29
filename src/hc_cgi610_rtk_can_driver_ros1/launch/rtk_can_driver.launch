@@ -1,0 +1,89 @@
+<launch>
+
+    <!-- 适配 ROS1 功能包 hc_cgi610_rtk_can_driver_ros1（黑板Blackboard+适配层Adaptor架构）：
+         core(blackboard/business/socketcan/runner/main) 由 hc_cgi610_rtk_can_driver 共享包提供，
+         本包只含 backend_ros1 + rtk_ros1_pub_adaptor + rtk_ros1_sub_adaptor。
+         参数与原 rtk_talker 完全同名同语义。
+         注意：ROS1 roslaunch 只支持 XML 格式 launch（.launch），不支持 .launch.py -->
+    <!-- 启动方式：roslaunch hc_cgi610_rtk_can_driver_ros1 rtk_can_driver.launch -->
+
+    <node pkg="hc_cgi610_rtk_can_driver_ros1" type="rtk_can_driver_node" name="rtk_can_driver_node" required="true" output="screen">
+
+        <!-- 输入源选择："socketcan"=RTK直连SOC CAN口；
+                        "topic"=订阅UDP转发程序下发的RtkUdpRaw话题（RTK经MCU-UDP转发时使用）
+             topic模式故障语义：订阅不到msg超1s则Y2301无数据；本节点只报3个故障（Y2301无数据/Y2302无效解/Y2303搜星数过少），
+             丢帧/丢包检测由UDP转发节点负责（经heartbeat_status低16位上报，仅作参考不并入本节点故障码）；
+             订阅不到msg时/rtk_can_msg继续发上一帧解析数据 -->
+             
+        <!-- <param name="input_source" type="str" value="socketcan" /> -->
+        <param name="input_source" type="str" value="topic" />
+        <!-- topic模式下订阅的RtkUdpRaw话题名 -->
+        <param name="rtk_udp_raw_topic_name" type="str" value="/rtk_udp_raw_topic" />
+
+        <param name="can_name" type="str" value="can1" />
+        <param name="all_data_num" type="int" value="14" />
+        <param name="rtk_can_msg_topic_name" type="str" value="/rtk_can_msg" />
+
+        <param name="bool_debug_print" type="bool" value="false" />
+        <param name="bool_hearebeat_debug" type="bool" value="false" />
+        <param name="bool_rtk_status_pub" type="bool" value="true" />
+
+        <!-- 每个RTK CAN ID的报文频率（Hz）：仅用于启动时自检评估loop_rate_hz是否足够，需与实际RTK配置一致 -->
+        <param name="can_frame_hz" type="int" value="10" />
+
+        <!-- /rtk_can_msg 发布频率（Hz）：adaptor定时器按此频率发布CAN最新缓存数据，建议不超过每个CAN ID的报文频率 can_frame_hz，过高只会重复发布同一份缓存 -->
+        <param name="rtk_can_msg_pub_hz" type="double" value="10.0" />
+
+        <!-- 业务循环节拍（Hz）：SocketCAN adaptor每次迭代poll(2ms)+排空read全部缓存帧，吞吐不再受单帧/迭代限制；
+             loop_rate_hz仅决定服务节拍（看门狗/心跳/日志）
+             计算公式：loop_rate_hz 不小于 2 * can_frame_hz 即可（不再随CAN ID个数线性增长）
+             示例：每CAN ID 10Hz则不小于20（默认500足够）；20Hz则不小于40；50Hz则不小于100；100Hz则不小于200 -->
+        <param name="loop_rate_hz" type="int" value="500" />
+
+        <!-- 航向安装误差角yaml路径：节点读取yaml中的 delta_RTK_heading（RTK航向修正角），使输出航向为动臂所在方向的航向而非双天线原始航向 -->
+        <param name="param_file_path" type="str" value="/home/nvidia/unmanned_exca/Sany_and_DataCapture_rs/Sensor/config/param_sy870.yaml" />
+
+        <!-- 坐标系选择：true用CGCS2000椭球参数做高斯投影，false用WGS84椭球参数 -->
+        <param name="is_using_cgcs2000" type="bool" value="true" />
+
+        <!-- 故障码编码（status_bits，低16位单值，心跳10Hz发布 /rtkSafety_topic）：
+             RTK心跳10HZ，累计 10*n 次报错，表示错误持续 n 秒，则上报错误，报故障码
+             bit0(1)=Y2301 CAN口无数据、bit1(2)=Y2302 无效（非搜星数过少导致的非固定解）、bit2(4)=Y2303 搜星数过少、bit3(8)=Y2304 丢帧（周期不完整）
+             上报优先级（高到低）：无数据(bit0) 大于 搜星数过少(bit2) 大于 丢帧(bit3) 大于 无效数据(bit1) -->
+        <param name="no_data_max_num" type="int" value="10" />
+        <param name="less_GpsNumSats_max_num" type="int" value="10" />
+        <param name="invalid_data_max_num" type="int" value="30" />
+        <param name="loss_data_max_num" type="int" value="30" />
+        <param name="GpsNumSats_min_num" type="int" value="6" />
+
+        <!-- 日志保存开关：true开启/false关闭
+             开启后每次启机在 rtk_log_base_dir/RTK_日期/ 下新建 时间戳.log，并清理 rtk_log_keep_days 天前的日期子文件夹 -->
+        <param name="bool_rtk_log_enable" type="bool" value="false" />
+        <param name="rtk_log_base_dir" type="str" value="/media/nvidia/G500/log/RTK" />
+        <param name="rtk_log_keep_days" type="int" value="7" />
+        <!-- 日志写入频率（Hz），如1=1Hz、2=2Hz、10=10Hz -->
+        <param name="rtk_log_hz" type="int" value="1" />
+        <!-- 磁盘空间不足阈值（MB），低于此值时停止写入并告警 -->
+        <param name="rtk_log_min_free_mb" type="int" value="100" />
+
+        <!-- 需要解析的RTK CAN ID（0表示不解析；非0就是要解析的CAN ID；帧头800必须开启） -->
+        <param name="can_id_vec_str" type="str" value="800 0 0 803 805 0 0 0 0 810 811 0 813 814" />
+        <!-- RTK CAN口帧
+        800：时间
+        801：IMU角速度原始值
+        802：IMU加速度原始值
+        803：定位状态（系统状态，卫星状态，差分延时，主天线搜星数，次天线搜星数）
+        805：大地高
+        806：位置标准差
+        807：大地坐标系速度
+        808：大地坐标系速度标准差
+        809：车辆坐标系加速度
+        810：姿态角
+        811：姿态角标准差
+        812：车辆坐标系角速度
+        813：定位经度
+        814：定位纬度 -->
+
+    </node>
+
+</launch>
